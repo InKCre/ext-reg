@@ -4,9 +4,9 @@ The public control plane and native Distribution host for InKCre Extensions — 
 
 `ext-reg` 是 InKCre 扩展的公共注册中心——负责扩展身份、Release 生命周期、发布者权威，以及 Python 包 / Module Federation Remote 的原生关联。
 
-The public Registry origin is [`https://registry.inkcre.dev`](https://registry.inkcre.dev); its root page is a read-only Extension catalog. Python consumers use the Simple Repository API; browser consumers use the producer's native `mf-manifest.json`. Deployment installation, per-Peer enablement, and running state remain outside this repository.
+The public Registry at [registry.inkcre.dev](https://registry.inkcre.dev) exposes an Extension catalog and publisher tooling. Python consumers use the Simple Repository API. Browser consumers use the producer's native `mf-manifest.json`. The info-base owns deployment Extension identity and each Peer owns its exact distribution selection and enablement intent.
 
-The service runs as a Python Cloudflare Worker with D1 metadata and private R2 bytes.
+Production runs the CPython Registry service on Heroku, with Neon PostgreSQL for metadata and private R2 storage for uploaded objects. See the [production runbook](docs/40-deployment/production-registry.md).
 
 ## Quickstart
 
@@ -15,19 +15,15 @@ The service runs as a Python Cloudflare Worker with D1 metadata and private R2 b
 The independent `inkcre-extension-toolkit` developer/CD distribution exposes `inkcre-ext` for inspecting native artifacts, publishing Releases, and building deterministic static preview facades:
 
 ```bash
-pip install 'inkcre-extension-toolkit[cli]'
+python -m pip install 'inkcre-extension-toolkit[cli] @ https://github.com/InKCre/ext-reg/releases/download/toolkit-v0.5.0/inkcre_extension_toolkit-0.5.0-py3-none-any.whl'
 inkcre-ext --help
 ```
 
+See the [GitHub Releases](https://github.com/InKCre/ext-reg/releases) for Toolkit wheel versions.
+
 ### Develop locally
 
-```bash
-uv sync --frozen
-pnpm install --frozen-lockfile
-pnpm check
-```
-
-`pnpm check` is the required local/CI gate. See [CONTRIBUTING.md](CONTRIBUTING.md) for the full workflow.
+Use the [pinned PDM and pnpm setup](CONTRIBUTING.md) before running `pnpm check`. The [local development guide](docs/40-deployment/local-development.md) covers disposable PostgreSQL, migrations, and starting the service.
 
 ## Documentation
 
