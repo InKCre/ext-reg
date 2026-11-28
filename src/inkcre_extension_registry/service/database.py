@@ -158,7 +158,7 @@ class PythonFile(Model):
     requires_python = fields.TextField(null=True)
     core_metadata_sha256 = fields.CharField(max_length=64)
     r2_key = fields.CharField(max_length=1024, unique=True)
-    metadata_r2_key = fields.CharField(max_length=1024, unique=True)
+    metadata_r2_key = fields.CharField(max_length=1024)
     uploaded_at = fields.DatetimeField(auto_now_add=True)
 
     class Meta(Model.Meta):

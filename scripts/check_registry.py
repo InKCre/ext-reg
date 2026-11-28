@@ -141,20 +141,28 @@ async def journey(client: httpx.AsyncClient, token: str, other_token: str, artif
     assert mf_record["distribution"] == "module_federation" and mf_record["python"] is None
     await request("GET", python_path, 404)
     metadata = "Metadata-Version: 2.3\nName: check-extension\nVersion: 1.0.0\n\n"
-    wheel = archive(
-        {
-            "check.py": "class Extension: pass\n",
-            "check_extension-1.0.0.dist-info/METADATA": metadata,
-            "check_extension-1.0.0.dist-info/entry_points.txt": (
-                "[inkcre.core.extensions]\ncheck = check:Extension\n"
-            ),
-            "check_extension-1.0.0.dist-info/WHEEL": (
-                "Wheel-Version: 1.0\nRoot-Is-Purelib: true\nTag: py3-none-any\n"
-            ),
-            "check_extension-1.0.0.dist-info/RECORD": "",
-        }
-    )
-    wheel_name = "check_extension-1.0.0-py3-none-any.whl"
+
+    def platform_wheel(tag: str, source: str = "class Extension: pass\n") -> bytes:
+        return archive(
+            {
+                "check.py": source,
+                "check_extension-1.0.0.dist-info/METADATA": metadata,
+                "check_extension-1.0.0.dist-info/entry_points.txt": (
+                    "[inkcre.core.extensions]\ncheck = check:Extension\n"
+                ),
+                "check_extension-1.0.0.dist-info/WHEEL": (
+                    f"Wheel-Version: 1.0\nRoot-Is-Purelib: false\nTag: {tag}\n"
+                ),
+                "check_extension-1.0.0.dist-info/RECORD": "",
+            }
+        )
+
+    linux_tag = "cp313-cp313-manylinux_2_17_x86_64"
+    macos_tag = "cp313-cp313-macosx_11_0_arm64"
+    wheel = platform_wheel(linux_tag)
+    wheel_name = f"check_extension-1.0.0-{linux_tag}.whl"
+    macos_wheel = platform_wheel(macos_tag)
+    macos_wheel_name = f"check_extension-1.0.0-{macos_tag}.whl"
     upload = {
         ":action": "file_upload",
         "protocol_version": "1",
@@ -186,21 +194,35 @@ async def journey(client: httpx.AsyncClient, token: str, other_token: str, artif
 
     async def concurrent_file_upload(repository, row):
         ready = await original_check(repository, row)
-        fields = await db.PythonFile.filter(id=file.id).values()
-        fields[0].pop("id")
-        fields[0]["filename"] = "check_extension-1.0.0-1-py3-none-any.whl"
-        fields[0]["r2_key"] += ".concurrent"
-        fields[0]["metadata_r2_key"] += ".concurrent"
-        await artifacts.put(fields[0]["r2_key"], wheel, content_type="application/octet-stream")
-        await artifacts.put(
-            fields[0]["metadata_r2_key"], metadata.encode(), content_type="application/octet-stream"
+        await request(
+            "POST",
+            "/legacy/",
+            private=True,
+            data={**upload, "sha256_digest": hashlib.sha256(macos_wheel).hexdigest()},
+            files={"content": (macos_wheel_name, macos_wheel)},
         )
-        await db.PythonFile.create(**fields[0])
         return ready
 
     with patch.object(RegistryRepository, "_release_objects_available", concurrent_file_upload):
         await request("POST", python_path + "/publish", 409, private=True)
     assert (await db.NativeRelease.get(distribution="python")).state == "preparing"
+    files = await db.PythonFile.all().order_by("filename")
+    assert len(files) == 2
+    assert {item.filename for item in files} == {wheel_name, macos_wheel_name}
+    assert len({item.r2_key for item in files}) == 2
+    assert {item.metadata_r2_key for item in files} == {file.metadata_r2_key}
+    assert {item.core_metadata_sha256 for item in files} == {
+        hashlib.sha256(metadata.encode()).hexdigest()
+    }
+    conflicting_wheel = platform_wheel(linux_tag, "class Extension: changed = True\n")
+    await request(
+        "POST",
+        "/legacy/",
+        409,
+        private=True,
+        data={**upload, "sha256_digest": hashlib.sha256(conflicting_wheel).hexdigest()},
+        files={"content": (wheel_name, conflicting_wheel)},
+    )
     py_record = (await request("POST", python_path + "/publish", private=True)).json()
     assert py_record["distribution"] == "python" and py_record["module_federation"] is None
     await request("POST", python_path + "/publish", private=True)
@@ -216,7 +238,10 @@ async def journey(client: httpx.AsyncClient, token: str, other_token: str, artif
     package = f"/packages/check-extension/1.0.0/{wheel_name}"
     remote = "/extensions/check/extension/2.0.0/module-federation/remoteEntry.js"
     assert (await request("GET", package)).content == wheel
-    assert (await request("GET", package + ".metadata")).text == metadata
+    assert (await request("GET", package + ".metadata")).content == metadata.encode()
+    macos_package = f"/packages/check-extension/1.0.0/{macos_wheel_name}"
+    assert (await request("GET", macos_package)).content == macos_wheel
+    assert (await request("GET", macos_package + ".metadata")).content == metadata.encode()
     assert (await request("GET", remote)).content == b"export const check = true;"
     for path in (package, remote):
         fetched = await request("GET", path)
@@ -253,6 +278,31 @@ async def journey(client: httpx.AsyncClient, token: str, other_token: str, artif
     await check_documentation(client, token, other_token, artifacts)
     await db.Credential.all().update(disabled=True)
     await request("GET", "/v2/publisher", 401, private=True)
+
+
+def check_python_file_constraints(url: str) -> None:
+    with psycopg.connect(url) as connection:
+        connection.execute("SET TRANSACTION READ ONLY")
+        unique_columns = {
+            tuple(columns)
+            for (columns,) in connection.execute(
+                """
+                SELECT array_agg(attribute.attname ORDER BY key.position)
+                FROM pg_index AS index
+                CROSS JOIN LATERAL unnest(index.indkey) WITH ORDINALITY
+                    AS key(attribute_number, position)
+                JOIN pg_attribute AS attribute
+                    ON attribute.attrelid = index.indrelid
+                    AND attribute.attnum = key.attribute_number
+                WHERE index.indrelid = 'python_files'::regclass AND index.indisunique
+                GROUP BY index.indexrelid
+                """
+            )
+        }
+    assert ("metadata_r2_key",) not in unique_columns, unique_columns
+    assert ("r2_key",) in unique_columns, unique_columns
+    assert ("distribution_id", "filename") in unique_columns, unique_columns
+    print("PostgreSQL catalog confirms shared metadata keys and unique wheel identities.")
 
 
 def check_runtime_permissions(url: str) -> None:
@@ -346,6 +396,10 @@ async def check_native_upgrade(executor: MigrationExecutor) -> None:
     await old["DocumentationSet"].create(release=legacy, scope="global", snapshot=snapshot)
     files_before = await old["PythonFile"].all().values()
     docs_before = await old["DocumentationSnapshot"].all().values()
+    await executor.migrate(
+        [MigrationTarget("models", "0006_auto_20261013_1914")], direction="forward"
+    )
+    assert await old["PythonFile"].all().values() == files_before
     await executor.migrate(direction="forward")
     # Historical and current model classes share table names; discard old SQL shapes.
     EXECUTOR_CACHE.clear()
@@ -401,6 +455,7 @@ async def main() -> None:
             await executor.migrate(direction="forward")
         assert not await executor.plan(), "Migration head was not reached"
         assert not await db.Namespace.exists(), "Checks require an empty disposable database"
+    await asyncio.to_thread(check_python_file_constraints, owner_url)
     url = await asyncio.to_thread(configure_runtime_login, owner_url, secrets.token_urlsafe(32))
     await asyncio.to_thread(check_runtime_permissions, url)
     logging.getLogger("werkzeug").setLevel(logging.ERROR)
