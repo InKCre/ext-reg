@@ -124,6 +124,11 @@ async def journey(client: httpx.AsyncClient, token: str, other_token: str, artif
                 }
             ),
             "remoteEntry.js": "export const check = true;",
+            "index.html": "<!doctype html><title>Check extension</title><p>Static content</p>",
+            "style.css": "p { color: blue; }",
+            "document.xml": "<?xml version='1.0'?><check>Static content</check>",
+            "icon.svg": '<svg xmlns="http://www.w3.org/2000/svg"><title>Check</title></svg>',
+            "page.xhtml": '<html xmlns="http://www.w3.org/1999/xhtml"><title>Check</title></html>',
         }
     )
     await request(
@@ -218,9 +223,42 @@ async def journey(client: httpx.AsyncClient, token: str, other_token: str, artif
     assert (await request("GET", package)).content == wheel
     assert (await request("GET", package + ".metadata")).text == metadata
     assert (await request("GET", remote)).content == b"export const check = true;"
-    for path in (package, remote):
+    mf_base = remote.removesuffix("remoteEntry.js")
+    for path, media_type, sandboxed in (
+        (package, "application/octet-stream", False),
+        (remote, "text/javascript", False),
+        (mf_base + "index.html", "text/html", True),
+        (mf_base + "style.css", "text/css", False),
+        (mf_base + "document.xml", "application/xml", True),
+        (mf_base + "icon.svg", "image/svg+xml", True),
+        (mf_base + "page.xhtml", "application/xhtml+xml", True),
+    ):
         fetched = await request("GET", path)
-        await request("GET", path, 304, headers={"If-None-Match": fetched.headers["etag"]})
+        assert fetched.headers["content-type"].split(";")[0] == media_type
+        head = await request("HEAD", path)
+        assert not head.content and head.headers["content-type"] == fetched.headers["content-type"]
+        assert head.headers["content-length"] == str(len(fetched.content))
+        unchanged = await request(
+            "GET", path, 304, headers={"If-None-Match": fetched.headers["etag"]}
+        )
+        unchanged_head = await request(
+            "HEAD", path, 304, headers={"If-None-Match": fetched.headers["etag"]}
+        )
+        assert not unchanged.content and not unchanged_head.content
+        for response in (fetched, head, unchanged, unchanged_head):
+            assert response.headers["etag"] == fetched.headers["etag"]
+            assert response.headers["access-control-allow-origin"] == "*"
+            assert response.headers["cache-control"] == "public, no-cache"
+            assert response.headers["x-content-type-options"] == "nosniff"
+            assert response.headers.get("content-security-policy") == (
+                "sandbox" if sandboxed else None
+            )
+    for path in (mf_path, package + ".metadata"):
+        assert "content-security-policy" not in (await request("GET", path)).headers
+    ui_policy = (await request("GET", "/explore/check/extension")).headers[
+        "content-security-policy"
+    ]
+    assert "sandbox" not in ui_policy
     await request(
         "POST", python_path + "/yank", private=True, json={"reason": "withdraw Python only"}
     )
