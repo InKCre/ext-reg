@@ -59,6 +59,7 @@ def check_web_app_handoff() -> None:
                 name=release.name, nickname=release.nickname, releases=(release,)
             )
         ),
+        has_published_release=AsyncMock(return_value=False),
     )
     app.state.settings = SimpleNamespace(documentation_origin_template=None)
     # Deliberately omit lifespan: these routes consume only the controlled repository above.

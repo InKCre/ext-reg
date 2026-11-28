@@ -787,15 +787,12 @@ def create_app() -> FastAPI:
     ) -> HTMLResponse:
         web_origin = _web_app_origin(app_origin, client_origin)
         extension_name = _validate_identity(namespace, name)
+        repository = _repository(request)
         selected_distribution = distribution or "module_federation"
-        extension = await _repository(request).get_native_extension(
-            extension_name, selected_distribution
-        )
+        extension = await repository.get_native_extension(extension_name, selected_distribution)
         if extension is None and distribution is None:
             selected_distribution = "python"
-            extension = await _repository(request).get_native_extension(
-                extension_name, selected_distribution
-            )
+            extension = await repository.get_native_extension(extension_name, selected_distribution)
         selected = select_release(extension, version) if extension else None
         hosted = None
         if selected is not None and request.app.state.settings.documentation_origin_template:
@@ -806,6 +803,12 @@ def create_app() -> FastAPI:
                     request.app.state.settings,
                     distribution=selected_distribution,
                 )
+        other_distribution: NativeDistribution = (
+            "python" if selected_distribution == "module_federation" else "module_federation"
+        )
+        has_other_distribution = selected is not None and await repository.has_published_release(
+            extension_name, other_distribution
+        )
         document = (
             extension_detail_html(
                 extension,
@@ -813,6 +816,7 @@ def create_app() -> FastAPI:
                 hosted,
                 app_origin=web_origin,
                 distribution=selected_distribution,
+                has_other_distribution=has_other_distribution,
             )
             if extension
             else None

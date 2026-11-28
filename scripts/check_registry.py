@@ -15,6 +15,7 @@ import os
 import secrets
 import zipfile
 from unittest.mock import patch
+from urllib.parse import quote
 
 import httpx
 import psycopg
@@ -140,6 +141,8 @@ async def journey(client: httpx.AsyncClient, token: str, other_token: str, artif
     mf_record = (await request("POST", mf_path + "/publish", private=True)).json()
     assert mf_record["distribution"] == "module_federation" and mf_record["python"] is None
     await request("GET", python_path, 404)
+    web_only = (await request("GET", "/explore/check/extension")).text
+    assert 'aria-label="Distribution"' not in web_only
     metadata = "Metadata-Version: 2.3\nName: check-extension\nVersion: 1.0.0\n\n"
     wheel = archive(
         {
@@ -209,8 +212,23 @@ async def journey(client: httpx.AsyncClient, token: str, other_token: str, artif
     assert [r["version"] for r in py_versions] == ["1.0.0"] and [
         r["version"] for r in mf_versions
     ] == ["2.0.0"]
-    await request("GET", "/explore/check/extension?distribution=python&version=1.0.0")
-    await request("GET", "/explore/check/extension?distribution=module_federation&version=2.0.0")
+    app_origin = "https://preview.example.test:8443"
+    origin_query = f"app_origin={quote(app_origin)}"
+    detail = "/explore/check/extension"
+    web_link = f"{detail}?distribution=module_federation"
+    python_link = f"{detail}?distribution=python"
+    catalog = (await request("GET", f"/?{origin_query}")).text
+    assert f'href="{detail}?{origin_query}"' in catalog
+    web = (await request("GET", f"{detail}?{origin_query}")).text
+    assert f'href="{python_link}&amp;{origin_query}"' in web
+    python_detail = (await request("GET", f"{python_link}&{origin_query}")).text
+    assert f'href="{web_link}&amp;{origin_query}"' in python_detail
+    web_again = (await request("GET", f"{web_link}&{origin_query}")).text
+    expected_install = (
+        f"{app_origin}/extensions?install=check%2Fextension"
+        "&amp;distribution=module_federation&amp;version=2.0.0"
+    )
+    assert f'href="{expected_install}"' in web_again
     assert (await request("GET", "/v1/extensions")).json() == []
     await request("GET", "/v1/extensions/check/extension/releases/1.0.0", 404)
     package = f"/packages/check-extension/1.0.0/{wheel_name}"
@@ -225,6 +243,8 @@ async def journey(client: httpx.AsyncClient, token: str, other_token: str, artif
         "POST", python_path + "/yank", private=True, json={"reason": "withdraw Python only"}
     )
     assert (await request("GET", mf_path)).json()["state"] == "published"
+    web_only = (await request("GET", f"{detail}?{origin_query}")).text
+    assert 'aria-label="Distribution"' not in web_only
     await request("GET", package)
     await request("POST", python_path + "/unyank", private=True)
     legacy = await db.Release.create(

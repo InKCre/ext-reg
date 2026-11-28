@@ -405,6 +405,13 @@ class RegistryRepository:
             releases=tuple(_descriptor(row, public=True) for row in rows),
         )
 
+    async def has_published_release(
+        self, extension_name: str, distribution: NativeDistribution
+    ) -> bool:
+        return await db.NativeRelease.filter(
+            extension_id=extension_name, distribution=distribution, state="published"
+        ).exists()
+
     async def get_release(
         self, extension_name: str, version: str, *, public: bool = True
     ) -> ReleaseRecord | None:

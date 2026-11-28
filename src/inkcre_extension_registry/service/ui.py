@@ -99,6 +99,7 @@ def extension_detail_html(
     *,
     app_origin: str = DEFAULT_WEB_APP_ORIGIN,
     distribution: str = "module_federation",
+    has_other_distribution: bool = False,
 ) -> str | None:
     releases = sorted(extension.releases, key=lambda item: Version(item.version), reverse=True)
     release = select_release(extension, version)
@@ -116,6 +117,7 @@ def extension_detail_html(
         releases=releases,
         publisher=extension.name.split("/")[0],
         distribution=distribution,
+        has_other_distribution=has_other_distribution,
         documentation=documentation,
         app_origin=app_origin,
         app_host=urlparse(app_origin).netloc,
