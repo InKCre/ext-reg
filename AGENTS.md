@@ -28,7 +28,7 @@ The Registry owns releases. The info-base records deployment Extension identity,
 - `src/inkcre_extension_registry/migrations/`: active PostgreSQL migrations
 - `toolkit/`: independently released developer and delivery tooling (Python, `inkcre_extension_toolkit`)
 - `contracts/`: generated schemas and OpenAPI; never edit by hand
-- `migrations/`: legacy D1 schema retained for import and recovery
+- `migrations/`: historical D1 source schema for pinned recovery replay
 - `scripts/`: contract generation, verification, and release tooling
 - `runtimes/`: runtime topology for local and preview
 - `docs/30-unit-tdd/`: internal design

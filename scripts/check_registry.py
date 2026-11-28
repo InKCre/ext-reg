@@ -18,7 +18,6 @@ from unittest.mock import patch
 
 import httpx
 import psycopg
-from check_d1_import import check_import
 from check_documentation import check_documentation
 from moto.server import ThreadedMotoServer
 from registry_database import configure_runtime_login
@@ -435,23 +434,6 @@ async def main() -> None:
                     transport=httpx.ASGITransport(app=app), base_url="http://localhost", timeout=30
                 ) as client:
                     await journey(client, token, other_token, app.state.repository.artifacts)
-                for model in reversed(
-                    (
-                        db.Namespace,
-                        db.Credential,
-                        db.Extension,
-                        db.Release,
-                        db.NativeRelease,
-                        db.ModuleFederationDistribution,
-                        db.PythonDistribution,
-                        db.PythonFile,
-                        db.DocumentationSnapshot,
-                        db.DocumentationSet,
-                    )
-                ):
-                    await model.all().delete()
-                await check_import()
-                print("Registry PostgreSQL migrations, transactions, HTTP and S3 checks passed.")
             finally:
                 for model in (
                     db.DocumentationSet,
@@ -468,6 +450,7 @@ async def main() -> None:
                     await model.all().delete()
     finally:
         server.stop()
+    print("Registry PostgreSQL migrations, transactions, HTTP and S3 checks passed.")
 
 
 if __name__ == "__main__":
