@@ -22,10 +22,24 @@ pdm run registry:verify-peer ../impl-py
 仅迭代 Registry 时，可以传入 `--core-receipt /path/to/receipt.json` 复用同一 daemon 上的 Core 镜像。
 在 Python 工作树运行 `pdm run core:candidate > receipt.json` 取得该文件。
 
-`--extension local_files` 可复现本地文件扩展的启用问题。该 wheel 声明入口点名 `local_files`，
-而扩展类身份是 `local-files`。Core 在启用时返回 HTTP 409，验收会保留该失败。
+`--extension local_files` 可验证本地文件扩展的同一条生命周期。此场景覆盖 Registry 扩展名 `inkcre/local-files`、扩展类身份 `local-files` 和 Python 入口点 `local_files` 之间的映射。
 
-候选均已推送时，也可以在 Registry 分支手动运行 **Registry checks**，把 Python 候选的完整提交 SHA 填入 `core_revision`。
+候选均已推送时，可以在 Registry 分支手动运行 **Registry checks**，把 Python 候选的完整提交 SHA 填入 `core_revision`。此路径默认使用 Local Files，覆盖包含连字符的扩展名。
+
+## 从 Registry 工作树联调 Web 的 Module Federation
+
+在 TypeScript 工作树安装锁定依赖和 Chromium 后，从 Registry 工作树运行：
+
+```sh
+pdm run registry:verify-browser ../impl-ts ../impl-py
+pdm run registry:verify-browser ../impl-ts --core-receipt /path/to/core-receipt.json
+```
+
+发布器把当前 TypeScript 工作树构建的 GitHub 扩展发布到临时 Registry。浏览器用 Registry 的真实发行 API、manifest 和模块完成启用，随后用候选 Core 中的数据验收扩展。临时 Registry 只开放 loopback，支持本地 Docker 和 SSH Docker context，退出后清理数据库、对象存储和端口转发。
+
+在 **Registry checks** 同时填入 `core_revision` 和 `browser_revision`，可在 CI 指定确切的三个仓库版本。失败时查看日志和 `registry-browser-acceptance` 附件。
+
+## 独立运行 Registry
 
 ```bash
 python -m pip install -r requirements-pdm.txt
