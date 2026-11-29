@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import html
 import io
 import json
 import logging
@@ -15,6 +16,7 @@ import os
 import secrets
 import zipfile
 from unittest.mock import patch
+from urllib.parse import quote
 
 import httpx
 import psycopg
@@ -31,7 +33,6 @@ from tortoise.migrations.graph import MigrationKey
 
 from inkcre_extension_registry.service import database as db
 from inkcre_extension_registry.service.app import create_app
-from inkcre_extension_registry.service.repository import RegistryRepository
 from inkcre_extension_registry.service.settings import database_config
 
 
@@ -141,19 +142,19 @@ async def journey(client: httpx.AsyncClient, token: str, other_token: str, artif
     assert mf_record["distribution"] == "module_federation" and mf_record["python"] is None
     await request("GET", python_path, 404)
     metadata = "Metadata-Version: 2.3\nName: check-extension\nVersion: 1.0.0\n\n"
-    wheel = archive(
-        {
-            "check.py": "class Extension: pass\n",
-            "check_extension-1.0.0.dist-info/METADATA": metadata,
-            "check_extension-1.0.0.dist-info/entry_points.txt": (
-                "[inkcre.core.extensions]\ncheck = check:Extension\n"
-            ),
-            "check_extension-1.0.0.dist-info/WHEEL": (
-                "Wheel-Version: 1.0\nRoot-Is-Purelib: true\nTag: py3-none-any\n"
-            ),
-            "check_extension-1.0.0.dist-info/RECORD": "",
-        }
-    )
+    metadata_path = "check_extension-1.0.0.dist-info/METADATA"
+    wheel_files = {
+        "check.py": "class Extension: pass\n",
+        metadata_path: metadata,
+        "check_extension-1.0.0.dist-info/entry_points.txt": (
+            "[inkcre.core.extensions]\ncheck = check:Extension\n"
+        ),
+        "check_extension-1.0.0.dist-info/WHEEL": (
+            "Wheel-Version: 1.0\nRoot-Is-Purelib: true\nTag: py3-none-any\n"
+        ),
+        "check_extension-1.0.0.dist-info/RECORD": "",
+    }
+    wheel = archive(wheel_files)
     wheel_name = "check_extension-1.0.0-py3-none-any.whl"
     upload = {
         ":action": "file_upload",
@@ -182,25 +183,30 @@ async def journey(client: httpx.AsyncClient, token: str, other_token: str, artif
     await artifacts.put(
         file.metadata_r2_key, metadata.encode(), content_type="application/octet-stream"
     )
-    original_check = RegistryRepository._release_objects_available
+    head = artifacts.head
+    competing_name = "check_extension-1.0.0-1-py3-none-any.whl"
+    competing_wheel = archive(
+        {**wheel_files, metadata_path: metadata.rstrip() + "\nSummary: Second build\n\n"}
+    )
 
-    async def concurrent_file_upload(repository, row):
-        ready = await original_check(repository, row)
-        fields = await db.PythonFile.filter(id=file.id).values()
-        fields[0].pop("id")
-        fields[0]["filename"] = "check_extension-1.0.0-1-py3-none-any.whl"
-        fields[0]["r2_key"] += ".concurrent"
-        fields[0]["metadata_r2_key"] += ".concurrent"
-        await artifacts.put(fields[0]["r2_key"], wheel, content_type="application/octet-stream")
-        await artifacts.put(
-            fields[0]["metadata_r2_key"], metadata.encode(), content_type="application/octet-stream"
-        )
-        await db.PythonFile.create(**fields[0])
-        return ready
+    async def interleave_upload(key):
+        stored = await head(key)
+        if key == file.r2_key:
+            await request(
+                "POST",
+                "/legacy/",
+                private=True,
+                data={**upload, "sha256_digest": hashlib.sha256(competing_wheel).hexdigest()},
+                files={"content": (competing_name, competing_wheel)},
+            )
+        return stored
 
-    with patch.object(RegistryRepository, "_release_objects_available", concurrent_file_upload):
-        await request("POST", python_path + "/publish", 409, private=True)
-    assert (await db.NativeRelease.get(distribution="python")).state == "preparing"
+    # The candidate is read before object I/O. Commit a second upload before that I/O returns.
+    with patch.object(artifacts, "head", interleave_upload):
+        async with asyncio.timeout(10):
+            conflict = await request("POST", python_path + "/publish", 409, private=True)
+    assert "Distributions changed during publication" in conflict.text
+    await request("GET", python_path, 404)
     py_record = (await request("POST", python_path + "/publish", private=True)).json()
     assert py_record["distribution"] == "python" and py_record["module_federation"] is None
     await request("POST", python_path + "/publish", private=True)
@@ -209,12 +215,15 @@ async def journey(client: httpx.AsyncClient, token: str, other_token: str, artif
     assert [r["version"] for r in py_versions] == ["1.0.0"] and [
         r["version"] for r in mf_versions
     ] == ["2.0.0"]
-    await request("GET", "/explore/check/extension?distribution=python&version=1.0.0")
-    await request("GET", "/explore/check/extension?distribution=module_federation&version=2.0.0")
+    await check_catalog_handoff(request)
     assert (await request("GET", "/v1/extensions")).json() == []
     await request("GET", "/v1/extensions/check/extension/releases/1.0.0", 404)
     package = f"/packages/check-extension/1.0.0/{wheel_name}"
     remote = "/extensions/check/extension/2.0.0/module-federation/remoteEntry.js"
+    assert 'href="/simple/check-extension/"' in (await request("GET", "/simple/")).text
+    index = (await request("GET", "/simple/check-extension/")).text
+    assert f'href="{package}#sha256={upload["sha256_digest"]}"' in index
+    assert f'data-core-metadata="sha256={hashlib.sha256(metadata.encode()).hexdigest()}"' in index
     assert (await request("GET", package)).content == wheel
     assert (await request("GET", package + ".metadata")).text == metadata
     assert (await request("GET", remote)).content == b"export const check = true;"
@@ -253,6 +262,48 @@ async def journey(client: httpx.AsyncClient, token: str, other_token: str, artif
     await check_documentation(client, token, other_token, artifacts)
     await db.Credential.all().update(disabled=True)
     await request("GET", "/v2/publisher", 401, private=True)
+
+
+async def check_catalog_handoff(request) -> None:
+    detail = "/explore/check/extension"
+    origin = "https://app.example"
+    canonical = f"app_origin={quote(origin)}"
+    catalog = await request("GET", "/", params={"client_origin": origin + "/"})
+    page = await request("GET", f"{detail}?{canonical}")
+    assert f'href="{detail}?{canonical}"' in catalog.text
+    install = "/extensions?install=check%2Fextension&distribution=module_federation&version=2.0.0"
+    assert f'href="{origin}{install}"' in html.unescape(page.text)
+    for query, expected_origin in (
+        ({"client_origin": origin + "/"}, origin),
+        ({"app_origin": "https://APP.example:443", "client_origin": origin}, origin),
+        ({"app_origin": "http://[::1]:5173"}, "http://[::1]:5173"),
+        ({}, "https://app.inkcre.dev"),
+    ):
+        page = await request("GET", detail, params=query)
+        assert f'href="{expected_origin}{install}"' in html.unescape(page.text)
+    python = await request("GET", detail, params={"distribution": "python", "version": "1.0.0"})
+    assert 'href="/simple/check-extension/"' in python.text
+    for path in ("/", detail):
+        await request(
+            "GET",
+            path,
+            400,
+            params={"app_origin": origin, "client_origin": "https://other.example"},
+        )
+    await request("GET", detail, 400, params={"app_origin": "http://app.example"})
+
+
+def require_fresh_database(url: str) -> None:
+    with psycopg.connect(url, autocommit=True, connect_timeout=10) as connection:
+        occupied = connection.execute(
+            """SELECT EXISTS (SELECT FROM pg_catalog.pg_tables WHERE schemaname = 'public')
+                OR EXISTS (SELECT FROM pg_catalog.pg_roles WHERE rolname = 'registry_app')"""
+        ).fetchone()
+    if occupied and occupied[0]:
+        raise SystemExit(
+            "Registry acceptance needs a fresh disposable PostgreSQL instance. "
+            "The target already contains public tables or the registry_app role."
+        )
 
 
 def check_runtime_permissions(url: str) -> None:
@@ -385,7 +436,12 @@ async def check_native_upgrade(executor: MigrationExecutor) -> None:
 
 
 async def main() -> None:
-    owner_url = os.environ["REGISTRY_TEST_DATABASE_URL"]
+    owner_url = os.environ.get("REGISTRY_TEST_DATABASE_URL")
+    if not owner_url:
+        raise SystemExit(
+            "Set REGISTRY_TEST_DATABASE_URL to a fresh disposable PostgreSQL instance."
+        )
+    await asyncio.to_thread(require_fresh_database, owner_url)
     config = database_config(owner_url)
     async with TortoiseContext() as context:
         await context.init(config=config)
@@ -395,10 +451,7 @@ async def main() -> None:
         )
         executor = MigrationExecutor(Tortoise.get_connection("default"), config["apps"])
         await executor.loader.build_graph()
-        if not await executor.recorder.applied_migrations():
-            await check_native_upgrade(executor)
-        else:
-            await executor.migrate(direction="forward")
+        await check_native_upgrade(executor)
         assert not await executor.plan(), "Migration head was not reached"
         assert not await db.Namespace.exists(), "Checks require an empty disposable database"
     url = await asyncio.to_thread(configure_runtime_login, owner_url, secrets.token_urlsafe(32))

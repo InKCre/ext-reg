@@ -196,11 +196,9 @@ try {
     ['2.0.0-beta.1', '1.10.0', '1.2.0'],
   )
   assert.equal(preferredPublishedRelease(catalogReleases).version, '1.10.0')
-  assert.equal((await releases.getRelease('inkcre/catalog', '1.10.0', true)).version, '1.10.0')
-  assert.equal(
-    (await releases.get('inkcre/catalog', '1.10.0', true)).distribution,
-    'module_federation',
-  )
+  const exact = await releases.get('inkcre/catalog', '1.10.0', true)
+  assert.equal(exact.version, '1.10.0')
+  assert.equal(exact.module_federation.manifest_url, `${origin}/mf-manifest.json`)
   const originalGet = ExtensionParticipationModel.get
   const selection = {
     name: 'inkcre/catalog',

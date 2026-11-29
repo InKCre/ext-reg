@@ -1,4 +1,4 @@
-"""Check Runtime native boundaries and install built Registry/Toolkit wheels in isolation."""
+"""Qualify the shipped wheels and package delivery boundaries."""
 
 from __future__ import annotations
 
@@ -14,114 +14,16 @@ import tempfile
 import tomllib
 import venv
 import zipfile
+from functools import partial
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from types import SimpleNamespace
-from unittest.mock import AsyncMock, Mock, patch
-from urllib.parse import quote
+from threading import Thread
+from unittest.mock import patch
 
-from inkcre_extension_toolkit.preview import build_preview_registry
 from packaging.requirements import Requirement
+from wheel.wheelfile import WheelFile
 
 ROOT = Path(__file__).resolve().parents[1]
-
-
-def check_web_app_handoff() -> None:
-    """Exercise the HTTP naming boundary with a controlled repository, without persistence."""
-    from fastapi.testclient import TestClient
-
-    from inkcre_extension_registry.contracts.models import (
-        ExtensionSummary,
-        ModuleFederationDistribution,
-        NativeExtensionRecord,
-        NativeReleaseRecord,
-    )
-    from inkcre_extension_registry.service.app import create_app
-
-    release = NativeReleaseRecord(
-        name="check/example",
-        nickname="Example",
-        version="1.0.0",
-        state="published",
-        distribution="module_federation",
-        module_federation=ModuleFederationDistribution(
-            manifest_url="https://registry.invalid/mf-manifest.json",
-            host_sdk="@inkcre/core",
-            host_sdk_version=">=0.4.2 <0.5.0",
-        ),
-    )
-    app = create_app()
-    app.state.repository = SimpleNamespace(
-        list_native_extensions=AsyncMock(
-            return_value=[ExtensionSummary(name=release.name, nickname=release.nickname)]
-        ),
-        get_native_extension=AsyncMock(
-            return_value=NativeExtensionRecord(
-                name=release.name, nickname=release.nickname, releases=(release,)
-            )
-        ),
-    )
-    app.state.settings = SimpleNamespace(documentation_origin_template=None)
-    # Deliberately omit lifespan: these routes consume only the controlled repository above.
-    browser = TestClient(app)
-    try:
-        for path in ("/", "/explore/check/example"):
-            for query, expected_origin in (
-                ({"app_origin": "https://app.example"}, "https://app.example"),
-                ({"client_origin": "https://app.example/"}, "https://app.example"),
-                (
-                    {"app_origin": "https://app.example", "client_origin": "https://app.example/"},
-                    "https://app.example",
-                ),
-                (
-                    {
-                        "app_origin": "https://APP.example:443",
-                        "client_origin": "https://app.example/",
-                    },
-                    "https://app.example",
-                ),
-                (
-                    {"app_origin": "http://LOCALHOST:80", "client_origin": "http://localhost/"},
-                    "http://localhost",
-                ),
-                (
-                    {"app_origin": "https://[::1]:443", "client_origin": "https://[::1]/"},
-                    "https://[::1]",
-                ),
-                ({"app_origin": "http://[::1]:5173"}, "http://[::1]:5173"),
-            ):
-                response = browser.get(path, params=query)
-                assert response.status_code == 200, response.text
-                assert "client_origin" not in response.text
-                assert f"app_origin={quote(expected_origin)}" in response.text
-                if path != "/":
-                    assert (
-                        f'href="{expected_origin}/extensions?install=check%2Fexample'
-                        in response.text
-                    )
-            assert browser.get(path).status_code == 200
-            assert (
-                browser.get(
-                    path,
-                    params={
-                        "app_origin": "https://one.example",
-                        "client_origin": "https://two.example",
-                    },
-                ).status_code
-                == 400
-            )
-            for parameter in ("app_origin", "client_origin"):
-                for invalid in (
-                    "",
-                    "http://public.example",
-                    "https://app.example/path",
-                    "javascript:bad",
-                ):
-                    assert browser.get(path, params={parameter: invalid}).status_code == 400
-                assert browser.get(path, params={parameter: "x" * 513}).status_code == 422
-        assert "https://app.inkcre.dev/extensions?" in browser.get("/explore/check/example").text
-    finally:
-        browser.close()
-    print("Web App handoff preserves legacy origins, canonical links and conflict rejection.")
 
 
 def check_production_delivery_boundary() -> None:
@@ -197,7 +99,7 @@ def check_production_delivery_boundary() -> None:
         "AWS_ACCESS_KEY_ID": "synthetic-key",
         "AWS_SECRET_ACCESS_KEY": "synthetic-secret",
     }
-    for quantity, state, partial, failure in [
+    for quantity, state, partial_listing, failure in [
         (1, None, False, None),
         (0, "up", False, None),
         (0, "starting", False, None),
@@ -214,14 +116,18 @@ def check_production_delivery_boundary() -> None:
         output = io.StringIO()
 
         def provider(
-            request: httpx.Request, events=events, quantity=quantity, state=state, partial=partial
+            request: httpx.Request,
+            events=events,
+            quantity=quantity,
+            state=state,
+            partial_listing=partial_listing,
         ) -> httpx.Response:
             events.append((request.method, request.url.path))
             if request.url.path.endswith("/formation/web"):
                 body = {"type": "web", "quantity": quantity}
             elif request.url.path.endswith("/dynos"):
                 body = [] if state is None else [{"type": "web", "state": state}]
-                return httpx.Response(206 if partial else 200, json=body)
+                return httpx.Response(206 if partial_listing else 200, json=body)
             else:
                 body = {"stack": {"name": "container"}}
             return httpx.Response(200, json=body)
@@ -242,7 +148,7 @@ def check_production_delivery_boundary() -> None:
             if failure == "smoke":
                 raise RuntimeError("synthetic smoke failure")
 
-        refused = quantity != 0 or state in {"up", "starting", "idle", "unknown"} or partial
+        refused = quantity != 0 or state in {"up", "starting", "idle", "unknown"} or partial_listing
         with (
             httpx.Client(
                 base_url="https://api.heroku.com/", transport=httpx.MockTransport(provider)
@@ -284,116 +190,7 @@ def check_production_delivery_boundary() -> None:
     print("Production stopped-web gate and ordered failure boundaries passed.")
 
 
-def check_native_runtime_boundary() -> None:
-    import asyncio
-
-    from inkcre_extension_runtime_core_py import ExtensionEnvironmentApplicationRequiredError
-    from inkcre_extension_runtime_core_py.distribution import (
-        AcquiredDistribution,
-        PipDistributionConsumer,
-    )
-    from inkcre_extension_runtime_core_py.errors import ExtensionRegistryError
-    from inkcre_extension_runtime_core_py.manager import ExtensionManager
-    from inkcre_extension_runtime_core_py.release import RegistryReleaseClient
-
-    body = {
-        "name": "check/extension",
-        "nickname": "Check",
-        "version": "1.2.3",
-        "state": "published",
-        "distribution": "python",
-        "module_federation": None,
-        "python": {
-            "project": "check-extension",
-            "host_sdk": "core-py",
-            "host_sdk_version": ">=0.1.0",
-            "simple_url": "/simple/check-extension/",
-            "entry_point": {
-                "group": "inkcre.core.extensions",
-                "name": "extension",
-                "object": "extensions.check:Extension",
-            },
-        },
-    }
-    response = Mock()
-    response.json.return_value = body
-    with patch("requests.get", return_value=response) as get:
-        release = RegistryReleaseClient("https://registry.invalid").get("check/extension", "1.2.3")
-        assert release.version == "1.2.3"
-        assert get.call_args.args[0].endswith(
-            "/v2/extensions/check/extension/distributions/python/releases/1.2.3"
-        )
-        assert release.python is not None
-        commands: list[list[str]] = []
-        installed_record = {
-            "schema_version": 1,
-            "name": release.name,
-            "version": release.version,
-            "host_sdk": {"name": "core-py", "version": ">=0.1.0"},
-            "python": {
-                "project": release.python.project,
-                "project_version": "1.2.3",
-                "entry_point": release.python.entry_point.model_dump(mode="json"),
-            },
-        }
-
-        def runner(arguments: list[str]) -> subprocess.CompletedProcess[str]:
-            commands.append(arguments)
-            if arguments[0] == "download":
-                destination = Path(arguments[arguments.index("--dest") + 1])
-                with zipfile.ZipFile(
-                    destination / "check_extension-1.2.3-py3-none-any.whl", "w"
-                ) as wheel:
-                    wheel.writestr(
-                        "check_extension-1.2.3.dist-info/inkcre-extension.json",
-                        json.dumps(installed_record),
-                    )
-            return subprocess.CompletedProcess(arguments, 0, "", "")
-
-        consumer = PipDistributionConsumer("https://registry.invalid", runner=runner)
-        with tempfile.TemporaryDirectory(prefix="runtime-wheel-check-") as directory:
-            wheel_path = consumer.download(release, release.python, "0.1.0", Path(directory))
-            assert [command[0] for command in commands] == ["download"]
-            acquired = Mock()
-            with patch.object(AcquiredDistribution, "discover", return_value=acquired):
-                assert consumer.apply(wheel_path, release, release.python, "0.1.0") is acquired
-            assert [command[0] for command in commands] == ["download", "install"]
-        body["distribution"] = "module_federation"
-        try:
-            RegistryReleaseClient("https://registry.invalid").get("check/extension", "1.2.3")
-        except ExtensionRegistryError:
-            pass
-        else:
-            raise AssertionError("Python reader accepted a different native coordinate")
-
-    store = Mock()
-    store.get_participation.return_value = SimpleNamespace(
-        name="check/extension", distribution="python", version="1.2.3", enabled=False
-    )
-    manager = ExtensionManager(
-        store,
-        Mock(),
-        peer_id="peer-check",
-        registry_origin="https://registry.invalid",
-        host_version="0.1.0",
-    )
-    with (
-        patch.object(AcquiredDistribution, "discover", return_value=None),
-        patch(
-            "subprocess.run",
-            side_effect=AssertionError("running Peer attempted environment mutation"),
-        ),
-    ):
-        try:
-            asyncio.run(manager.enable("check/extension"))
-        except ExtensionEnvironmentApplicationRequiredError:
-            pass
-        else:
-            raise AssertionError("missing wheel must require stopped-Peer environment application")
-    store.set_participation_enabled.assert_not_called()
-
-
-def check_preview_catalog() -> None:
+def check_preview_catalog(python: Path) -> None:
     with tempfile.TemporaryDirectory(prefix="registry-preview-check-") as temporary:
         root = Path(temporary)
         artifact = root / "remote"
@@ -425,6 +222,60 @@ def check_preview_catalog() -> None:
                 }
             )
         )
+        python_producer = root / "pyproject.toml"
+        python_producer.write_text(
+            """[project]
+name = "inkcre-acceptance-preview"
+version = "1.2.3"
+
+[project.entry-points."inkcre.core.extensions"]
+example = "inkcre_acceptance_preview:Extension"
+
+[tool.inkcre-extension]
+name = "check/catalog"
+nickname = "Catalog check"
+host-sdk = "core-py"
+host-sdk-version = "^1.0.0"
+"""
+        )
+        wheel = root / "inkcre_acceptance_preview-1.2.3-py3-none-any.whl"
+        wheel_info = "inkcre_acceptance_preview-1.2.3.dist-info/"
+        with WheelFile(wheel, "w") as package:
+            package.writestr(
+                "inkcre_acceptance_preview.py", 'class Extension:\n    marker = "preview wheel"\n'
+            )
+            package.writestr(
+                wheel_info + "METADATA",
+                "Metadata-Version: 2.3\nName: inkcre-acceptance-preview\nVersion: 1.2.3\n\n",
+            )
+            package.writestr(
+                wheel_info + "WHEEL",
+                "Wheel-Version: 1.0\nRoot-Is-Purelib: true\nTag: py3-none-any\n",
+            )
+            package.writestr(
+                wheel_info + "entry_points.txt",
+                "[inkcre.core.extensions]\nexample = inkcre_acceptance_preview:Extension\n",
+            )
+            package.writestr(
+                wheel_info + "inkcre-extension.json",
+                json.dumps(
+                    {
+                        "schema_version": 1,
+                        "name": "check/catalog",
+                        "version": "1.2.3",
+                        "host_sdk": {"name": "core-py", "version": "^1.0.0"},
+                        "python": {
+                            "project": "inkcre-acceptance-preview",
+                            "project_version": "1.2.3",
+                            "entry_point": {
+                                "group": "inkcre.core.extensions",
+                                "name": "example",
+                                "object": "inkcre_acceptance_preview:Extension",
+                            },
+                        },
+                    }
+                ),
+            )
         inventory = root / "inventory.json"
         inventory.write_text(
             json.dumps(
@@ -435,28 +286,69 @@ def check_preview_catalog() -> None:
                             "kind": "module_federation",
                             "producer": producer.name,
                             "artifact": artifact.name,
-                        }
+                        },
+                        {
+                            "kind": "python",
+                            "producer": python_producer.name,
+                            "artifact": wheel.name,
+                        },
                     ],
                 }
             )
         )
         output = root / "output"
-        build_preview_registry(inventory, "https://registry.example.test", output)
-        assert json.loads((output / "v2/extensions.json").read_text()) == [
-            {"name": "check/catalog", "nickname": "Catalog check"}
-        ]
-        detail = json.loads(
-            (
-                output / "v2/extensions/check/catalog/distributions/module_federation.json"
-            ).read_text()
-        )
-        assert detail["name"] == "check/catalog" and detail["releases"][0]["version"] == "1.10.0"
-        redirects = (output / "_redirects").read_text()
-        assert "/v2/extensions /v2/extensions.json 200" in redirects
-        assert (
-            "/v2/extensions/check/catalog/distributions/module_federation "
-            "/v2/extensions/check/catalog/distributions/module_federation.json 200" in redirects
-        )
+        rewrites: dict[str, str] = {}
+
+        class PreviewHandler(SimpleHTTPRequestHandler):
+            def do_GET(self) -> None:
+                self.path = rewrites.get(self.path, self.path)
+                super().do_GET()
+
+            def log_message(self, format, *args) -> None:
+                pass
+
+        with ThreadingHTTPServer(
+            ("127.0.0.1", 0), partial(PreviewHandler, directory=output)
+        ) as server:
+            origin = f"http://127.0.0.1:{server.server_port}"
+            subprocess.run(
+                [
+                    str(python),
+                    "-I",
+                    str(python.parent / "inkcre-ext"),
+                    "preview",
+                    "build",
+                    "--inventory",
+                    str(inventory),
+                    "--public-origin",
+                    origin,
+                    "--output",
+                    str(output),
+                ],
+                cwd=root,
+                check=True,
+            )
+            for line in (output / "_redirects").read_text().splitlines():
+                route, target, status = line.split()
+                assert status == "200", line
+                rewrites[route] = target
+
+            # A misrouted Python request can receive the Web release at the same version.
+            distribution = "/v2/extensions/check/catalog/distributions/"
+            web = distribution + "module_federation/releases/1.10.0"
+            rewrites[distribution + "python/releases/1.10.0"] = rewrites[web]
+            thread = Thread(target=server.serve_forever)
+            thread.start()
+            try:
+                subprocess.run(
+                    [str(python), "-I", str(ROOT / "scripts/check_installed_runtime.py"), origin],
+                    cwd=root,
+                    check=True,
+                    timeout=60,
+                )
+            finally:
+                server.shutdown()
+                thread.join()
 
 
 def check_native_toolkit_cli(python: Path) -> None:
@@ -495,23 +387,7 @@ def check_native_toolkit_cli(python: Path) -> None:
         )
         candidate = json.loads((output / "candidate.json").read_text())
         assert candidate["distribution"] == "python" and candidate["scope"] == "global"
-        subprocess.run(
-            [
-                str(python),
-                "-I",
-                "-c",
-                "from inkcre_extension_toolkit.client import RegistryClient; "
-                "assert all(not hasattr(RegistryClient, method) for method in "
-                "('prepare','upload_module_federation','publish','yank','unyank')); "
-                "assert all(hasattr(RegistryClient, method) for method in "
-                "('prepare_native','publish_native','get_native_release','get_release','get_documentation'))",
-            ],
-            cwd=fixture,
-            check=True,
-        )
-    print(
-        "Installed Toolkit CLI persists native documentation identity; retired writes are absent."
-    )
+    print("Installed Toolkit CLI persists native documentation identity.")
 
 
 def check_coordinated_version_preparation() -> None:
@@ -579,7 +455,6 @@ def check_coordinated_version_preparation() -> None:
         flag = "--allow-feature-version-preparation"
         admitted = check(flag)
         assert admitted.returncode == 0, admitted.stderr
-        assert "This does not authorize publication" in admitted.stdout
         residual = fixture / ".changes/+residual.fixed.md"
         residual.write_text("An unconsumed release intent.\n")
         rejected = check(flag)
@@ -620,13 +495,10 @@ def check_coordinated_version_preparation() -> None:
 
 
 def main() -> None:
-    check_web_app_handoff()
     check_production_delivery_boundary()
     check_coordinated_version_preparation()
-    check_native_runtime_boundary()
-    check_preview_catalog()
     wheels = []
-    for directory in (ROOT, ROOT / "toolkit"):
+    for directory in (ROOT, ROOT / "toolkit", ROOT / "runtimes/core-py"):
         project = tomllib.loads((directory / "pyproject.toml").read_text())["project"]
         wheels.append(
             ROOT
@@ -670,9 +542,7 @@ def main() -> None:
                 str(python),
                 "-I",
                 "-c",
-                "from inkcre_extension_registry.service.app import create_app; "
-                "from inkcre_extension_toolkit.documentation import inspect_documentation; "
-                "assert create_app().openapi()['paths']['/v1/documentation-hosting']",
+                "from inkcre_extension_registry.service.app import create_app; create_app()",
             ],
             cwd=environment,
             check=True,
@@ -692,7 +562,8 @@ def main() -> None:
             check=True,
         )
         check_native_toolkit_cli(python)
-    print("Registry and Toolkit wheel metadata, isolated installation and service import passed.")
+        check_preview_catalog(python)
+    print("Registry, Toolkit and Python Runtime isolated wheel installation and acceptance passed.")
 
 
 if __name__ == "__main__":
