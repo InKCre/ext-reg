@@ -27,7 +27,7 @@ concurrency:
 
 jobs:
   cross-repository-peer:
-    name: Registry publication and ${{ inputs.browser_revision != '' && 'Web Host' || 'Python Peer' }} acceptance
+    name: Registry extension acceptance
     if: github.event_name == 'workflow_dispatch' && (inputs.core_revision != '' || inputs.browser_revision != '')
     runs-on: ubuntu-latest
     timeout-minutes: 25
