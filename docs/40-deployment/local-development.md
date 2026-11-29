@@ -11,7 +11,7 @@ pdm run registry:verify-peer ../impl-py
 ```
 
 选择的 Python 工作树需要提供 `pdm run core:candidate`。两个工作树的已跟踪修改会进入构建，新文件需先暂存。
-命令用当前 Registry 服务和 Toolkit 发布该 Python 工作树的 `inkcre/local-files` wheel，
+命令用当前 Registry 服务和 Toolkit 发布该 Python 工作树的 `inkcre/capture` wheel，
 把当前 Registry 工作树的 Python Runtime wheel 装进候选 Peer，再访问真实 Registry 进行选择和启用。
 成功输出包含 Registry 和 Core 实际使用的镜像及源码版本、两个 wheel 的 SHA-256，
 以及 Peer 的重执行、能力开放和冷重启结果。
@@ -21,6 +21,9 @@ pdm run registry:verify-peer ../impl-py
 
 仅迭代 Registry 时，可以传入 `--core-receipt /path/to/receipt.json` 复用同一 daemon 上的 Core 镜像。
 在 Python 工作树运行 `pdm run core:candidate > receipt.json` 取得该文件。
+
+`--extension local_files` 可复现本地文件扩展的启用问题。该 wheel 声明入口点名 `local_files`，
+而扩展类身份是 `local-files`。Core 在启用时返回 HTTP 409，验收会保留该失败。
 
 候选均已推送时，也可以在 Registry 分支手动运行 **Registry checks**，把 Python 候选的完整提交 SHA 填入 `core_revision`。
 
