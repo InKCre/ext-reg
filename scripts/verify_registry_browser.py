@@ -55,6 +55,11 @@ def forward_registry(
 
 
 def verify(web: Path, candidate_arguments: list[str]) -> None:
+    package = web / "package.json"
+    if not package.is_file() or "test:e2e:registry" not in json.loads(package.read_text()).get(
+        "scripts", {}
+    ):
+        raise RuntimeError(f"Select an impl-ts worktree with test:e2e:registry: {web}")
     endpoint = None if os.environ.get("DOCKER_CONTEXT") else os.environ.get("DOCKER_HOST")
     endpoint = endpoint or output(
         "docker", "context", "inspect", "--format", "{{.Endpoints.docker.Host}}"
@@ -114,6 +119,10 @@ def main() -> None:
     source.add_argument("core_worktree", type=Path, nargs="?")
     source.add_argument("--core-receipt", type=Path)
     args = parser.parse_args()
+    if args.core_receipt and not args.core_receipt.is_file():
+        parser.error(f"Core receipt does not exist: {args.core_receipt}")
+    if args.core_worktree and not (args.core_worktree / "pyproject.toml").is_file():
+        parser.error(f"Select an impl-py worktree: {args.core_worktree}")
     candidate = (
         ["--core-receipt", str(args.core_receipt.resolve())]
         if args.core_receipt
