@@ -140,6 +140,8 @@ async def journey(client: httpx.AsyncClient, token: str, other_token: str, artif
     mf_record = (await request("POST", mf_path + "/publish", private=True)).json()
     assert mf_record["distribution"] == "module_federation" and mf_record["python"] is None
     await request("GET", python_path, 404)
+    web_only = (await request("GET", "/explore/check/extension")).text
+    assert 'aria-label="Distribution"' not in web_only
     metadata = "Metadata-Version: 2.3\nName: check-extension\nVersion: 1.0.0\n\n"
     metadata_path = "check_extension-1.0.0.dist-info/METADATA"
     wheel_files = {
@@ -233,6 +235,8 @@ async def journey(client: httpx.AsyncClient, token: str, other_token: str, artif
         "POST", python_path + "/yank", private=True, json={"reason": "withdraw Python only"}
     )
     assert (await request("GET", mf_path)).json()["state"] == "published"
+    web_only = (await request("GET", "/explore/check/extension")).text
+    assert 'aria-label="Distribution"' not in web_only
     await request("GET", package)
     await request("POST", python_path + "/unyank", private=True)
     legacy = await db.Release.create(
@@ -282,6 +286,16 @@ async def check_catalog_handoff(request) -> None:
         assert f'href="{expected_origin}{install}"' in html.unescape(page.text)
     python = await request("GET", detail, params={"distribution": "python", "version": "1.0.0"})
     assert 'href="/simple/check-extension/"' in python.text
+    preview_origin = "https://preview.example.test:8443"
+    preview_query = f"app_origin={quote(preview_origin)}"
+    python_link = f"{detail}?distribution=python&{preview_query}"
+    web_link = f"{detail}?distribution=module_federation&{preview_query}"
+    preview = await request("GET", detail, params={"app_origin": preview_origin})
+    assert f'href="{python_link}"' in html.unescape(preview.text)
+    python = await request("GET", python_link)
+    assert f'href="{web_link}"' in html.unescape(python.text)
+    web = await request("GET", web_link)
+    assert f'href="{preview_origin}{install}"' in html.unescape(web.text)
     for path in ("/", detail):
         await request(
             "GET",
