@@ -2,6 +2,28 @@
 
 Registry 使用 Python 3.13、PDM 和 Node 22 / pnpm。Node 只用于现有设计样式、契约及独立 Web Runtime 包的构建；服务进程只运行 Python。
 
+## 从 Registry 工作树联调 Python Peer
+
+在 Registry 工作树安装锁定的开发依赖后运行：
+
+```sh
+pdm run registry:verify-peer ../impl-py
+```
+
+选择的 Python 工作树需要提供 `pdm run core:candidate`。两个工作树的已跟踪修改会进入构建，新文件需先暂存。
+命令用当前 Registry 服务和 Toolkit 发布该 Python 工作树的 `inkcre/local-files` wheel，
+把当前 Registry 工作树的 Python Runtime wheel 装进候选 Peer，再访问真实 Registry 进行选择和启用。
+成功输出包含 Registry 和 Core 实际使用的镜像及源码版本、两个 wheel 的 SHA-256，
+以及 Peer 的重执行、能力开放和冷重启结果。
+
+所有服务使用同一 Docker daemon 上的临时网络和数据库。S3 使用同网络的 Moto，无需端口转发或上线凭据。
+结束时清理运行资源，构建出的镜像保留在 Docker daemon 供检查。
+
+仅迭代 Registry 时，可以传入 `--core-receipt /path/to/receipt.json` 复用同一 daemon 上的 Core 镜像。
+在 Python 工作树运行 `pdm run core:candidate > receipt.json` 取得该文件。
+
+候选均已推送时，也可以在 Registry 分支手动运行 **Registry checks**，把 Python 候选的完整提交 SHA 填入 `core_revision`。
+
 ```bash
 python -m pip install -r requirements-pdm.txt
 pdm install --frozen-lockfile
