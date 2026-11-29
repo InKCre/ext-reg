@@ -6,6 +6,7 @@ import argparse
 import hashlib
 import io
 import json
+import re
 import secrets
 import signal
 import subprocess
@@ -153,7 +154,46 @@ def publish(project: Path, wheel: Path, source_revision: str) -> None:
         print(json.dumps({"release_version": metadata.version, "wheel_sha256": digest}))
 
 
-def verify(core: Path) -> None:
+def select_core(core: Path, receipt: Path | None) -> dict:
+    if receipt is None:
+        candidate = json.loads(output("pdm", "run", "core:candidate", cwd=core))
+    else:
+        candidate = json.loads(receipt.read_text())
+    image = candidate.get("image")
+    if (
+        candidate.get("format") != 1
+        or not isinstance(image, str)
+        or not re.fullmatch(r"sha256:[0-9a-f]{64}", image)
+    ):
+        raise RuntimeError("Core candidate must identify a local immutable image")
+    if candidate.get("daemon_id") != output("docker", "info", "--format", "{{.ID}}"):
+        raise RuntimeError("Core candidate is on a different Docker daemon")
+    if receipt is not None:
+        manifest = json.loads(
+            output(
+                "docker",
+                "run",
+                "--rm",
+                "--pull",
+                "never",
+                image,
+                "python",
+                "scripts/container.py",
+                "db",
+                "schema",
+                "--json",
+            )
+        )
+        if (
+            candidate.get("source_revision") != manifest["source_revision"]
+            or candidate.get("contract_revision") != manifest["contract_revision"]
+            or candidate.get("schema_digest") != manifest["schema"]["sha256"]
+        ):
+            raise RuntimeError("Core candidate receipt does not match the embedded schema manifest")
+    return candidate
+
+
+def verify(core: Path, receipt: Path | None) -> None:
     untracked = output(
         "git",
         "ls-files",
@@ -170,9 +210,7 @@ def verify(core: Path) -> None:
         raise RuntimeError(f"Stage new Registry candidate inputs before building:\n{untracked}")
     with TemporaryDirectory(prefix="inkcre-cross-repo-") as directory, ExitStack() as stack:
         scratch = Path(directory)
-        core_candidate = json.loads(output("pdm", "run", "core:candidate", cwd=core))
-        if core_candidate["daemon_id"] != output("docker", "info", "--format", "{{.ID}}"):
-            raise RuntimeError("Core candidate is on a different Docker daemon")
+        core_candidate = select_core(core, receipt)
         core_revision = core_candidate["source_revision"]
         registry_revision = output("git", "stash", "create", "InKCre Registry candidate", cwd=ROOT)
         registry_revision = registry_revision or output("git", "rev-parse", "HEAD", cwd=ROOT)
@@ -368,6 +406,7 @@ def verify(core: Path) -> None:
                 EXTENSION_REGISTRY_URL=REGISTRY_ORIGIN,
                 JWT_SECRET=secrets.token_hex(32),
                 OBSRV__LOGGING_BACKEND="none",
+                PEER_ID=str(uuid4()),
                 PORT="18000",
             ),
             core_image,
@@ -393,9 +432,12 @@ def main() -> None:
         return
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("core_worktree", type=Path)
+    parser.add_argument(
+        "--core-receipt", type=Path, help="Reuse a receipt from pdm run core:candidate"
+    )
     args = parser.parse_args()
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
-    verify(args.core_worktree.resolve())
+    verify(args.core_worktree.resolve(), args.core_receipt)
 
 
 if __name__ == "__main__":
