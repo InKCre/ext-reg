@@ -63,12 +63,20 @@ def launch(stack: ExitStack, mode: str, *arguments: str) -> str:
 
 def wait_for(*command: str, label: str) -> str:
     deadline = time.monotonic() + 60
+    error = "probe deadline expired"
     while time.monotonic() < deadline:
-        result = subprocess.run(command, capture_output=True, text=True, timeout=15, check=False)
-        if result.returncode == 0:
-            return result.stdout.strip()
+        try:
+            result = subprocess.run(
+                command, capture_output=True, text=True, timeout=15, check=False
+            )
+        except subprocess.TimeoutExpired:
+            error = "probe timed out"
+        else:
+            if result.returncode == 0:
+                return result.stdout.strip()
+            error = result.stderr.strip()
         time.sleep(1)
-    raise RuntimeError(f"{label} did not become ready: {result.stderr.strip()}")
+    raise RuntimeError(f"{label} did not become ready: {error}")
 
 
 def build_wheel(project: Path, directory: Path) -> Path:
