@@ -9,6 +9,10 @@ on:
         description: Base revision for release-contract validation
         required: false
         type: string
+      core_revision:
+        description: Exact InKCre/impl-py commit for Registry-to-Peer acceptance
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -18,6 +22,48 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  cross-repository-peer:
+    name: Registry publication and Python Peer installation
+    if: github.event_name == 'workflow_dispatch' && inputs.core_revision != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Require an exact Core commit
+        env:
+          CORE_REVISION: ${{ inputs.core_revision }}
+        run: test "${#CORE_REVISION}" -eq 40 && [[ "$CORE_REVISION" =~ ^[0-9a-f]+$ ]]
+
+      - name: Checkout Registry
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: registry
+          persist-credentials: false
+
+      - name: Checkout Core
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: InKCre/impl-py
+          ref: ${{ inputs.core_revision }}
+          path: core
+          persist-credentials: false
+
+      - name: Set up the Core interpreter
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        with:
+          python-version-file: core/.python-version
+
+      - name: Set up the Registry interpreter
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        with:
+          python-version-file: registry/.python-version
+
+      - name: Verify Registry publication and Peer restart
+        working-directory: registry
+        run: |
+          python -m pip install -r requirements-pdm.txt
+          pdm install --frozen-lockfile
+          pdm run registry:verify-peer ../core
+
   dependency-review:
     name: Dependency review
     if: github.event_name == 'pull_request'

@@ -19,6 +19,8 @@ pdm run registry:verify-peer ../impl-py
 所有服务使用同一 Docker daemon 上的临时网络和数据库。S3 使用同网络的 Moto，无需端口转发或上线凭据。
 结束时清理运行资源，构建出的镜像保留在 Docker daemon 供检查。
 
+候选均已推送时，也可以在 Registry 分支手动运行 **Registry checks**，把 Python 候选的完整提交 SHA 填入 `core_revision`。
+
 ```bash
 python -m pip install -r requirements-pdm.txt
 pdm install --frozen-lockfile
