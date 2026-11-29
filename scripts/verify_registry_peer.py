@@ -273,11 +273,31 @@ def verify(core: Path) -> None:
         publisher = registry_source / "scripts/verify_registry_peer.py"
         for path in (publisher, project / "pyproject.toml", extension_wheel):
             run("docker", "cp", str(path), f"{registry}:/tmp/{path.name}")
+        # Toolkit's HTTP client is a tool dependency. Keep it outside the service venv.
+        packages = tomllib.loads((registry_source / "pdm.lock").read_text())["package"]
+        (httpx_version,) = {item["version"] for item in packages if item["name"] == "httpx"}
+        publisher_dependencies = "/tmp/registry-publisher"
+        run(
+            "docker",
+            "exec",
+            registry,
+            "/usr/local/bin/python",
+            "-m",
+            "pip",
+            "install",
+            "--disable-pip-version-check",
+            "--only-binary=:all:",
+            "--target",
+            publisher_dependencies,
+            f"httpx=={httpx_version}",
+        )
         published = subprocess.check_output(
             [
                 "docker",
                 "exec",
                 "-i",
+                "--env",
+                f"PYTHONPATH={publisher_dependencies}",
                 registry,
                 "python",
                 "/tmp/verify_registry_peer.py",
