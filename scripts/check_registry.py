@@ -364,9 +364,12 @@ async def check_catalog_handoff(request) -> None:
     assert 'href="/simple/check-extension/"' in python.text
     preview_origin = "https://preview.example.test:8443"
     preview_query = f"app_origin={quote(preview_origin)}"
+    preview_detail = f"{detail}?{preview_query}"
     python_link = f"{detail}?distribution=python&{preview_query}"
     web_link = f"{detail}?distribution=module_federation&{preview_query}"
-    preview = await request("GET", detail, params={"app_origin": preview_origin})
+    preview_catalog = await request("GET", "/", params={"app_origin": preview_origin})
+    assert f'href="{preview_detail}"' in html.unescape(preview_catalog.text)
+    preview = await request("GET", preview_detail)
     assert f'href="{python_link}"' in html.unescape(preview.text)
     python = await request("GET", python_link)
     assert f'href="{web_link}"' in html.unescape(python.text)
