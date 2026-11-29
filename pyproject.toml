@@ -49,6 +49,7 @@ members = ["toolkit", "runtimes/core-py"]
 
 [tool.pdm.scripts]
 "check:releases" = "python scripts/release.py check {args}"
+"registry:verify-browser" = "python scripts/verify_registry_browser.py {args}"
 "registry:verify-peer" = "python scripts/verify_registry_peer.py {args}"
 "release:prepare" = "python scripts/release.py prepare {args}"
 

@@ -214,7 +214,7 @@ def select_core(core: Path, receipt: Path | None) -> dict:
     return candidate
 
 
-def verify(core: Path, receipt: Path | None, producer: str) -> None:
+def archive_registry(target: Path) -> str:
     untracked = output(
         "git",
         "ls-files",
@@ -225,125 +225,154 @@ def verify(core: Path, receipt: Path | None, producer: str) -> None:
         "toolkit",
         "runtimes/core-py",
         "scripts/verify_registry_peer.py",
+        "scripts/verify_registry_browser.py",
+        "Dockerfile",
+        "pyproject.toml",
+        "pdm.lock",
         cwd=ROOT,
     )
     if untracked:
         raise RuntimeError(f"Stage new Registry candidate inputs before building:\n{untracked}")
+    revision = output("git", "stash", "create", "InKCre Registry candidate", cwd=ROOT)
+    revision = revision or output("git", "rev-parse", "HEAD", cwd=ROOT)
+    archive(ROOT, revision, target)
+    return revision
+
+
+def start_registry(
+    scratch: Path,
+    registry_source: Path,
+    registry_revision: str,
+    stack: ExitStack,
+    *,
+    public_origin: str = REGISTRY_ORIGIN,
+    binding: tuple[str, ...] = (),
+) -> tuple[str, str, str, str]:
+    image_id = scratch / "registry.id"
+    run(
+        "docker",
+        "build",
+        "--load",
+        "--provenance=false",
+        "--build-arg",
+        f"SOURCE_REVISION={registry_revision}",
+        "--iidfile",
+        str(image_id),
+        ".",
+        cwd=registry_source,
+    )
+    registry_image = image_id.read_text().strip()
+    network = output("docker", "network", "create", f"inkcre-registry-peer-{uuid4()}")
+    stack.callback(run, "docker", "network", "rm", network)
+    postgres = launch(
+        stack,
+        "run",
+        "--network",
+        network,
+        "--network-alias",
+        "postgres",
+        "--env",
+        "POSTGRES_DB=registry",
+        "--env",
+        "POSTGRES_PASSWORD=fixture",
+        POSTGRES,
+    )
+    launch(stack, "run", "--network", network, "--network-alias", "artifacts", MOTO)
+    wait_for(
+        "docker",
+        "exec",
+        postgres,
+        "pg_isready",
+        "-h",
+        "127.0.0.1",
+        "-U",
+        "postgres",
+        label="Disposable PostgreSQL",
+    )
+    registry_env = docker_environment(
+        DATABASE_URL=REGISTRY_DB,
+        PUBLIC_ORIGIN=public_origin,
+        S3_ENDPOINT_URL=S3_ENDPOINT,
+        S3_BUCKET=S3_BUCKET,
+        AWS_ACCESS_KEY_ID="testing",
+        AWS_SECRET_ACCESS_KEY="testing",
+    )
+    run(
+        "docker",
+        "run",
+        "--rm",
+        "--network",
+        network,
+        *registry_env,
+        registry_image,
+        "tortoise",
+        "-c",
+        "inkcre_extension_registry.migration_config.TORTOISE_ORM",
+        "migrate",
+    )
+    registry = launch(stack, "run", "--network", network, *binding, *registry_env, registry_image)
+    live = wait_for(
+        "docker",
+        "exec",
+        registry,
+        "python",
+        "-c",
+        "from urllib.request import urlopen; "
+        f"print(urlopen('{REGISTRY_ORIGIN}/livez').read().decode())",
+        label="Candidate Registry",
+    )
+    if json.loads(live).get("revision") != registry_revision:
+        raise RuntimeError("Running Registry does not report the candidate revision")
+    wait_for(
+        "docker",
+        "exec",
+        registry,
+        "python",
+        "-c",
+        f"import boto3; storage = boto3.client('s3', endpoint_url='{S3_ENDPOINT}'); "
+        f"storage.create_bucket(Bucket='{S3_BUCKET}')",
+        label="Disposable S3",
+    )
+    return registry, registry_image, postgres, network
+
+
+def grant_publisher(registry: str, label: str) -> str:
+    token = secrets.token_urlsafe(32)
+    run(
+        "docker",
+        "exec",
+        "-i",
+        registry,
+        "python",
+        "-m",
+        "inkcre_extension_registry.admin",
+        "grant",
+        "inkcre",
+        "--label",
+        label,
+        input=token + "\n",
+    )
+    return token
+
+
+def verify(core: Path, receipt: Path | None, producer: str) -> None:
     with TemporaryDirectory(prefix="inkcre-cross-repo-") as directory, ExitStack() as stack:
         scratch = Path(directory)
         core_candidate = select_core(core, receipt)
         core_revision = core_candidate["source_revision"]
-        registry_revision = output("git", "stash", "create", "InKCre Registry candidate", cwd=ROOT)
-        registry_revision = registry_revision or output("git", "rev-parse", "HEAD", cwd=ROOT)
         registry_source = scratch / "registry"
         core_source = scratch / "core"
-        archive(ROOT, registry_revision, registry_source)
+        registry_revision = archive_registry(registry_source)
         archive(core, core_revision, core_source)
         runtime_wheel = build_wheel(registry_source / "runtimes/core-py", scratch / "runtime-wheel")
         project = core_source / "extensions" / producer
         extension_wheel = build_wheel(project, scratch / "extension-wheel")
 
-        image_id = scratch / "registry.id"
-        run(
-            "docker",
-            "build",
-            "--load",
-            "--provenance=false",
-            "--build-arg",
-            f"SOURCE_REVISION={registry_revision}",
-            "--iidfile",
-            str(image_id),
-            ".",
-            cwd=registry_source,
-        )
-        registry_image = image_id.read_text().strip()
-        network = output("docker", "network", "create", f"inkcre-registry-peer-{uuid4()}")
-        stack.callback(run, "docker", "network", "rm", network)
-        postgres = launch(
-            stack,
-            "run",
-            "--network",
-            network,
-            "--network-alias",
-            "postgres",
-            "--env",
-            "POSTGRES_DB=registry",
-            "--env",
-            "POSTGRES_PASSWORD=fixture",
-            POSTGRES,
-        )
-        launch(stack, "run", "--network", network, "--network-alias", "artifacts", MOTO)
-        wait_for(
-            "docker",
-            "exec",
-            postgres,
-            "pg_isready",
-            "-h",
-            "127.0.0.1",
-            "-U",
-            "postgres",
-            label="Disposable PostgreSQL",
+        registry, registry_image, postgres, network = start_registry(
+            scratch, registry_source, registry_revision, stack
         )
         run("docker", "exec", postgres, "createdb", "-U", "postgres", "inkcre")
-        registry_env = docker_environment(
-            DATABASE_URL=REGISTRY_DB,
-            PUBLIC_ORIGIN=REGISTRY_ORIGIN,
-            S3_ENDPOINT_URL=S3_ENDPOINT,
-            S3_BUCKET=S3_BUCKET,
-            AWS_ACCESS_KEY_ID="testing",
-            AWS_SECRET_ACCESS_KEY="testing",
-        )
-        run(
-            "docker",
-            "run",
-            "--rm",
-            "--network",
-            network,
-            *registry_env,
-            registry_image,
-            "tortoise",
-            "-c",
-            "inkcre_extension_registry.migration_config.TORTOISE_ORM",
-            "migrate",
-        )
-        registry = launch(stack, "run", "--network", network, *registry_env, registry_image)
-        live = wait_for(
-            "docker",
-            "exec",
-            registry,
-            "python",
-            "-c",
-            "from urllib.request import urlopen; "
-            f"print(urlopen('{REGISTRY_ORIGIN}/livez').read().decode())",
-            label="Candidate Registry",
-        )
-        if json.loads(live).get("revision") != registry_revision:
-            raise RuntimeError("Running Registry does not report the candidate revision")
-        wait_for(
-            "docker",
-            "exec",
-            registry,
-            "python",
-            "-c",
-            f"import boto3; storage = boto3.client('s3', endpoint_url='{S3_ENDPOINT}'); "
-            f"storage.create_bucket(Bucket='{S3_BUCKET}')",
-            label="Disposable S3",
-        )
-        token = secrets.token_urlsafe(32)
-        run(
-            "docker",
-            "exec",
-            "-i",
-            registry,
-            "python",
-            "-m",
-            "inkcre_extension_registry.admin",
-            "grant",
-            "inkcre",
-            "--label",
-            "disposable peer acceptance",
-            input=token + "\n",
-        )
+        token = grant_publisher(registry, "disposable peer acceptance")
         publisher = registry_source / "scripts/verify_registry_peer.py"
         for path in (publisher, project / "pyproject.toml", extension_wheel):
             run("docker", "cp", str(path), f"{registry}:/tmp/{path.name}")
