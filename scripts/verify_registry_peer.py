@@ -72,6 +72,21 @@ def build_wheel(project: Path, directory: Path) -> Path:
     return wheel
 
 
+def publisher_requirements(source: Path) -> list[str]:
+    from packaging.requirements import Requirement
+
+    document = tomllib.loads((source / "toolkit/pyproject.toml").read_text())
+    tools = sorted(
+        Requirement(item).name for item in document["project"]["optional-dependencies"]["cli"]
+    )
+    packages = tomllib.loads((source / "pdm.lock").read_text())["package"]
+    requirements = []
+    for name in tools:
+        (version,) = {item["version"] for item in packages if item["name"] == name}
+        requirements.append(f"{name}=={version}")
+    return requirements
+
+
 def publish(project: Path, wheel: Path, source_revision: str) -> None:
     import os
 
@@ -273,9 +288,7 @@ def verify(core: Path) -> None:
         publisher = registry_source / "scripts/verify_registry_peer.py"
         for path in (publisher, project / "pyproject.toml", extension_wheel):
             run("docker", "cp", str(path), f"{registry}:/tmp/{path.name}")
-        # Toolkit's HTTP client is a tool dependency. Keep it outside the service venv.
-        packages = tomllib.loads((registry_source / "pdm.lock").read_text())["package"]
-        (httpx_version,) = {item["version"] for item in packages if item["name"] == "httpx"}
+        # Install the candidate Toolkit's CLI dependencies only for the disposable publisher.
         publisher_dependencies = "/tmp/registry-publisher"
         run(
             "docker",
@@ -289,7 +302,7 @@ def verify(core: Path) -> None:
             "--only-binary=:all:",
             "--target",
             publisher_dependencies,
-            f"httpx=={httpx_version}",
+            *publisher_requirements(registry_source),
         )
         published = subprocess.check_output(
             [
