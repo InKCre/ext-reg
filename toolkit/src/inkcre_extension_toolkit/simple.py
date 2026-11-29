@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import html
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from urllib.parse import quote
 
 
@@ -64,6 +65,14 @@ def root_json(projects: list[str]) -> dict[str, object]:
     }
 
 
+def _format_upload_time(uploaded_at: str) -> str:
+    timestamp = datetime.fromisoformat(uploaded_at)
+    if timestamp.tzinfo is None:
+        # SQLite's CURRENT_TIMESTAMP stored UTC without an offset.
+        timestamp = timestamp.replace(tzinfo=UTC)
+    return timestamp.astimezone(UTC).isoformat().removesuffix("+00:00") + "Z"
+
+
 def project_json(project: str, files: list[PythonFileRecord]) -> dict[str, object]:
     values: list[dict[str, object]] = []
     for file in files:
@@ -74,11 +83,16 @@ def project_json(project: str, files: list[PythonFileRecord]) -> dict[str, objec
             "requires-python": file.requires_python,
             "core-metadata": {"sha256": file.core_metadata_sha256},
             "size": file.size,
-            "upload-time": file.uploaded_at.replace(" ", "T") + "Z",
+            "upload-time": _format_upload_time(file.uploaded_at),
             "yanked": file.yank_reason if file.yank_reason is not None else False,
         }
         values.append(item)
-    return {"meta": {"api-version": "1.1"}, "name": project, "files": values}
+    return {
+        "meta": {"api-version": "1.1"},
+        "name": project,
+        "versions": list(dict.fromkeys(file.project_version for file in files)),
+        "files": values,
+    }
 
 
 def root_html(projects: list[str]) -> str:

@@ -15,6 +15,7 @@ import logging
 import os
 import secrets
 import zipfile
+from datetime import UTC, datetime
 from unittest.mock import patch
 from urllib.parse import quote
 
@@ -219,6 +220,18 @@ async def journey(client: httpx.AsyncClient, token: str, other_token: str, artif
     await check_catalog_handoff(request)
     assert (await request("GET", "/v1/extensions")).json() == []
     await request("GET", "/v1/extensions/check/extension/releases/1.0.0", 404)
+    simple_path = "/simple/check-extension/"
+    simple_headers = {"Accept": "application/vnd.pypi.simple.v1+json"}
+    project_response = await request("GET", simple_path, headers=simple_headers)
+    assert project_response.headers["content-type"] == simple_headers["Accept"]
+    project = project_response.json()
+    assert project["versions"] == ["1.0.0"]
+    assert len(project["files"]) == 2
+    for item in project["files"]:
+        upload_time = item["upload-time"]
+        assert upload_time.endswith("Z")
+        assert datetime.fromisoformat(upload_time).tzinfo is UTC
+        assert item["yanked"] is False
     package = f"/packages/check-extension/1.0.0/{wheel_name}"
     remote = "/extensions/check/extension/2.0.0/module-federation/remoteEntry.js"
     assert 'href="/simple/check-extension/"' in (await request("GET", "/simple/")).text
@@ -231,9 +244,10 @@ async def journey(client: httpx.AsyncClient, token: str, other_token: str, artif
     for path in (package, remote):
         fetched = await request("GET", path)
         await request("GET", path, 304, headers={"If-None-Match": fetched.headers["etag"]})
-    await request(
-        "POST", python_path + "/yank", private=True, json={"reason": "withdraw Python only"}
-    )
+    yank_reason = "withdraw Python only"
+    await request("POST", python_path + "/yank", private=True, json={"reason": yank_reason})
+    yanked_project = (await request("GET", simple_path, headers=simple_headers)).json()
+    assert [item["yanked"] for item in yanked_project["files"]] == [yank_reason] * 2
     assert (await request("GET", mf_path)).json()["state"] == "published"
     web_only = (await request("GET", "/explore/check/extension")).text
     assert 'aria-label="Distribution"' not in web_only
@@ -337,8 +351,6 @@ def check_runtime_permissions(url: str) -> None:
 
 async def check_native_upgrade(executor: MigrationExecutor) -> None:
     """Replay a populated pre-v2 schema through the admitted migration boundary."""
-    from datetime import UTC, datetime
-
     from tortoise.migrations.schema_generator.state import State
     from tortoise.migrations.schema_generator.state_apps import StateApps
 
