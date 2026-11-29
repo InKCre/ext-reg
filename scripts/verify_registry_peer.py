@@ -30,6 +30,10 @@ REGISTRY_ORIGIN = "http://127.0.0.1:8000"
 S3_ENDPOINT = "http://artifacts:5000"
 S3_BUCKET = "registry-peer-check"
 REGISTRY_DB = "postgresql://postgres:fixture@postgres:5432/registry?sslmode=disable"
+RESOLVER_BY_PRODUCER = {
+    "capture": "extensions.capture.capture.v1",
+    "local_files": "extensions.local_files.file.v2",
+}
 
 
 def output(*args: str, cwd: Path | None = None) -> str:
@@ -151,7 +155,16 @@ def publish(project: Path, wheel: Path, source_revision: str) -> None:
                 or hashlib.sha256(package.content).hexdigest() != digest
             ):
                 raise RuntimeError("Registry did not return the exact published wheel")
-        print(json.dumps({"release_version": metadata.version, "wheel_sha256": digest}))
+        print(
+            json.dumps(
+                {
+                    "extension": metadata.name,
+                    "extension_project": metadata.python.project,
+                    "release_version": metadata.version,
+                    "wheel_sha256": digest,
+                }
+            )
+        )
 
 
 def select_core(core: Path, receipt: Path | None) -> dict:
@@ -193,7 +206,7 @@ def select_core(core: Path, receipt: Path | None) -> dict:
     return candidate
 
 
-def verify(core: Path, receipt: Path | None) -> None:
+def verify(core: Path, receipt: Path | None, producer: str) -> None:
     untracked = output(
         "git",
         "ls-files",
@@ -219,7 +232,7 @@ def verify(core: Path, receipt: Path | None) -> None:
         archive(ROOT, registry_revision, registry_source)
         archive(core, core_revision, core_source)
         runtime_wheel = build_wheel(registry_source / "runtimes/core-py", scratch / "runtime-wheel")
-        project = core_source / "extensions/local_files"
+        project = core_source / "extensions" / producer
         extension_wheel = build_wheel(project, scratch / "extension-wheel")
 
         image_id = scratch / "registry.id"
@@ -417,6 +430,9 @@ def verify(core: Path, receipt: Path | None) -> None:
             runtime_digest,
             release["release_version"],
             release["wheel_sha256"],
+            release["extension"],
+            release["extension_project"],
+            RESOLVER_BY_PRODUCER[producer],
         )
         run("docker", "cp", str(runtime_wheel), f"{peer}:/tmp/{runtime_wheel.name}")
         run("docker", "start", "--attach", peer)
@@ -435,9 +451,10 @@ def main() -> None:
     parser.add_argument(
         "--core-receipt", type=Path, help="Reuse a receipt from pdm run core:candidate"
     )
+    parser.add_argument("--extension", choices=RESOLVER_BY_PRODUCER, default="capture")
     args = parser.parse_args()
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
-    verify(args.core_worktree.resolve(), args.core_receipt)
+    verify(args.core_worktree.resolve(), args.core_receipt, args.extension)
 
 
 if __name__ == "__main__":
