@@ -29,7 +29,7 @@ pdm run python -m inkcre_extension_registry
 REGISTRY_TEST_DATABASE_URL=postgres://registry:registry-check@localhost:5432/registry_check pnpm check
 ```
 
-CI 创建 PostgreSQL 17 service。本地每次运行都使用新的独立 PostgreSQL 实例或 Neon 测试分支，数据库编码使用 UTF-8。授权迁移会创建实例级角色，因此共享实例里的空数据库也无法隔离这些检查。验收先只读检查公开 schema 和 `registry_app` 角色，然后用含历史发行和文档数据的夹具回放升级。事务、并发上传冲突、Simple 索引、目录回跳、文档生命周期和 HTTP 缓存行为经过真实 ORM、PostgreSQL 和本地 Moto S3。迁移使用 owner，业务验收使用 `registry_app`，并验证创建表、修改业务表、写迁移记录和创建角色均被拒绝。D1 导入验收使用临时 SQLite 快照，比较所有逻辑字段的内容摘要。运行后会保留迁移和角色，供 CI 随后的服务镜像验收使用。再次运行须重建实例。
+CI 创建 PostgreSQL 17 service。本地每次运行都使用新的独立 PostgreSQL 实例或 Neon 测试分支，数据库编码使用 UTF-8。授权迁移会创建实例级角色，因此共享实例里的空数据库也无法隔离这些检查。验收先只读检查公开 schema 和 `registry_app` 角色，然后用含历史发行和文档数据的夹具回放升级。事务、并发上传冲突、Simple 索引、目录回跳、文档生命周期和 HTTP 缓存行为经过真实 ORM、PostgreSQL 和本地 Moto S3。迁移使用 owner，业务验收使用 `registry_app`，并验证创建表、修改业务表、写迁移记录和创建角色均被拒绝。运行后会保留迁移和角色，供 CI 随后的服务镜像验收使用。再次运行须重建实例。
 
 `pnpm registry:check` 单独执行上述验收，仍需要同一个测试变量。CI 另外拒绝修改或删除已在 base 中存在的迁移，并构建完整服务镜像。测试数据不会写入共享预览。
 

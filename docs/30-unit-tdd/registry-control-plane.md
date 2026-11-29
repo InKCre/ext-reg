@@ -68,7 +68,7 @@ and `blocked` denies discovery, stable entries, and every historical snapshot be
 
 R2 的网络访问不持有数据库事务锁。boto3 的同步调用在线程中执行；上传先写内容寻址的 staging 对象，再在 PostgreSQL 事务中增加可见关联。发布前检查关联对象存在，文件大小一致。失败可能留下不可达的 staging 对象，它们不是公开状态的来源。每次文件读取先检查 release 可读性，再通过 S3 流式返回；HEAD 只读取对象元数据。响应使用 `Cache-Control: public, no-cache` 和内容 SHA-256 ETag；条件 GET / HEAD 在 release 可读、对象存在之后才能返回 304。缓存必须逐次重验证，blocked 的 451 响应使用 `no-store`。已经被客户端下载的内容无法通过服务端状态变化收回。
 
-应用启动只初始化连接池，不建表、不运行迁移、不创建凭据或示例数据。交付在启动新版本前运行包内 Tortoise 迁移，并仅允许向前执行。数据迁移工具只在旧 SQLite 快照读取边界使用 SQL，PostgreSQL 业务读写与发布凭据维护使用 ORM。角色与 GRANT 是 PostgreSQL 原生授权 DDL，由追加迁移维护；登录密码由可信交付端设置。运行角色 `registry_app` 仅获得明确列出的业务表的 SELECT / INSERT / UPDATE / DELETE、对应序列的 USAGE 和 schema 的 USAGE，不能修改 schema、角色或迁移记录。后续新增表须在同一迁移显式授予所需权限，不自动授权全部未来表。旧 D1 历史保留用于导入验收，迁移工具不自动访问生产 D1。
+应用启动只初始化连接池，不建表、不运行迁移、不创建凭据或示例数据。交付在启动新版本前运行包内 Tortoise 迁移，并仅允许向前执行。PostgreSQL 业务读写与发布凭据维护使用 ORM。角色与 GRANT 是 PostgreSQL 原生授权 DDL，由追加迁移维护；登录密码由可信交付端设置。运行角色 `registry_app` 仅获得明确列出的业务表的 SELECT / INSERT / UPDATE / DELETE、对应序列的 USAGE 和 schema 的 USAGE，不能修改 schema、角色或迁移记录。后续新增表须在同一迁移显式授予所需权限，不自动授权全部未来表。旧 D1 恢复使用[固定版本的导入流程](../40-deployment/production-registry.md#历史-d1-导入回放)。
 
 Publisher 持有 namespace 范围内的发布能力；原始 token 只用于请求认证和运维命令的标准输入，数据库保存 SHA-256。匿名读取只能看到公开或撤回的 release，blocked 状态拒绝描述和原始文件访问。预览服务只获得所属数据库分支和 R2 桶的凭据；云平台控制凭据只属于可信交付控制器。
 
@@ -78,4 +78,4 @@ Registry 验证文件结构与完整性，不证明发布者可信。Python 扩�
 
 发布检查只覆盖当前原生发行自己的全部字节：Python 至少一个 wheel 及其 metadata，MF 为 manifest 与全部资产。对象检查不持有数据库锁；提交前锁定原生发行并重新读取文件与 snapshot 身份，检查期间新增文件会导致 409，发布者可重试当前集合。
 
-`0005` 为历史每个关联生成独立原生坐标并重挂原有关联；保留文件主键、R2 key、时间、来源及原生元数据。历史 published/yanked 关联若没有 wheel 或 MF manifest，原生状态降为 preparing；blocked 保留。`0006` 为新文档增加 native owner，不修改已有快照、receipt、稳定 URL 或历史 owner。非空旧 schema 回放、D1 导入对照及真实 HTTP 检查共同验证此边界。部署只前进迁移，不把新的应用回退到只能解释统一发行的版本。
+`0005` 为历史每个关联生成独立原生坐标并重挂原有关联；保留文件主键、R2 key、时间、来源及原生元数据。历史 published/yanked 关联若没有 wheel 或 MF manifest，原生状态降为 preparing；blocked 保留。`0006` 为新文档增加 native owner，不修改已有快照、receipt、稳定 URL 或历史 owner。日常验收通过非空旧 schema 回放及真实 HTTP 检查验证此边界。部署只前进迁移，不把新的应用回退到只能解释统一发行的版本。

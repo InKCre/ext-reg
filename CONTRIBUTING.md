@@ -29,9 +29,9 @@ Do not edit `docs/_shared/**` from this repository. The repo-root
 `.agents/skills/edit-svc-shared-docs` wrapper points coding Agents to the
 canonical Hub-first edit and isolated ref-bump workflow.
 
-`pnpm check` verifies generated contracts, formatting, lint, types,
-the Registry packages, and the real Pyodide Worker build. To update an executable
-contract intentionally:
+`pnpm check` verifies generated contracts, formatting, lint, types, independently installable
+packages, and Registry behavior with disposable PostgreSQL. Follow the [local development guide](docs/40-deployment/local-development.md)
+to configure the test database. Regenerate an intentional contract change with these commands.
 
 ```bash
 pnpm contracts:generate
@@ -42,7 +42,7 @@ Pull requests target protected `main`, preserve linear history, and include the
 scope, verification evidence, risk, and rollback. CI and previews may publish
 ephemeral evidence, but canonical packages and production deployment only come
 from an exact successful current-`main` revision. Do not commit credentials,
-local Wrangler state, generated dependency directories, or unrelated changes.
+generated dependency directories, or unrelated changes.
 
 Package release intent uses the ecosystem-native release tool:
 
@@ -74,8 +74,7 @@ Package publication runs static and generated-contract checks, then builds its
 own release assets. The Registry database journey remains in repository CI; it
 is not a dependency of Toolkit or Runtime publication.
 
-Registry, Toolkit publication, Runtime publication and Cloudflare production changes are separate
-privileged operations. Extension publishers install the independent
+Registry production deployment, Toolkit publication, and Runtime publication are separate privileged operations. Extension publishers install the independent
 `inkcre-extension-toolkit[cli]` distribution, prepare typed associations with
 `inkcre-ext prepare-release`, use PDM/Twine for wheels or
 `inkcre-ext upload-module-federation` for a native Remote snapshot, and publish

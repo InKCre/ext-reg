@@ -27,7 +27,7 @@ Heroku 交付为 Uvicorn 设置 `FORWARDED_ALLOW_IPS=*`，由平台 HTTP 入口�
 
 首次部署因 GitHub production 环境的旧 `HEROKU_API_KEY` 失效，在读取 app 的 `stopped_web_check` 阶段返回 401，未进入数据库迁移。操作员确认 schema、旧 release、formation 和恢复材料未变后，将同名 secret 更新为同一现有 Heroku 主体的有效授权，再对同一精确来源重试成功；没有新建 token、增加权限或修改数据库/R2 凭据。这也是维护前只读凭据预检与即时阶段日志的必要性。
 
-以下 D1 导入、路由切换和恢复坐标记载的是 2026-09-13 的历史迁移。其旧入口只读可继续的做法，不适用于上述同库不兼容迁移。
+以下首次切换、故障恢复和旧资源坐标记载的是 2026-09-13 的历史迁移。其旧入口只读可继续的做法，不适用于上述同库不兼容迁移。
 
 ## 生产资源与 TLS
 
@@ -43,11 +43,26 @@ Heroku ACM 已为 `registry.inkcre.dev` 与 `*.inkcre.dev` 分别签发公开受
 
 1. 明确来源 D1、目标 PostgreSQL、R2 桶、Heroku app、公开路由和获准变更窗口。先验证空库迁移、快照导入及整个发布流程；保存旧 Worker 版本与现有路由配置。
 2. 暂停旧入口的发布写入并等待在途请求结束。本次使用 hostname 级临时 WAF 规则，拒绝 `registry.inkcre.dev` 的非 GET / HEAD / OPTIONS 请求，并实测规则生效；旧 Worker 的 workers.dev 和版本预览入口均关闭。停止 Web、Toolkit、CI publisher 等所有写入来源；只读分发可以继续。不要在旧入口仍接收写入时进行最终导入，也不要引入临时双写。
-3. 使用 Wrangler 的 `d1 export <database> --remote --output <private-snapshot.sql>` 保存最终快照。来源 ID 显式传入，不从已删除的 Worker 配置猜测。限制快照文件权限；它包含凭据哈希和私有元数据。用 SQLite 将这份受信任导出转换成临时 SQLite 文件，执行完整性与外键检查。原始 token 从不进入快照。
-4. 对空目标运行 `pnpm db:migrate`，然后运行 `pdm run python -m inkcre_extension_registry.import_d1 <snapshot.sqlite>`。导入器拒绝非空目标，在同一事务中转换内部 ID 并核验每张表全部逻辑字段的规范化内容摘要；任何失败回滚全部导入。旧时间戳、空值、JSON、凭据哈希、release 状态及 R2 key 都参与比较。
+3. 使用 `pnpm dlx wrangler@4.120.0 d1 export <database> --remote --output <private-snapshot.sql>` 保存最终快照。来源 ID 显式传入，不从已删除的 Worker 配置猜测。限制快照文件权限；它包含凭据哈希和私有元数据。用 SQLite 将这份受信任导出转换成临时 SQLite 文件，执行完整性与外键检查。原始 token 从不进入快照。
+4. 对空目标执行[历史 D1 导入回放](#历史-d1-导入回放)。导入器拒绝非空目标，在同一事务中转换内部 ID 并核验每张表全部逻辑字段的规范化内容摘要；任何失败回滚全部导入。旧时间戳、空值、JSON、凭据哈希、release 状态及 R2 key 都参与比较。
 5. 再运行同一命令并加 `--verify-only`。保存仅含行数和摘要的报告；抽查既有 wheel、Core Metadata、MF manifest / assets 的实际 R2 内容与公开身份。导入不移动、重写或公开 R2 对象。旧 `migrations/` 是来源 schema 历史，包内 Tortoise 迁移是新库 schema 历史。
 6. 启动已验证镜像，先通过 app origin 验证只读目录、详情、私有认证和原生协议。预先完成 Heroku 域名及回源证书配置并校验证书与主机名，再移除 Worker Custom Domain、创建上述代理 CNAME。按 hostname 清除旧缓存，等待路由收敛，并验证缓存、ETag、GET / HEAD、Simple 内容协商及下载。再次导出旧 D1，确认隔离后摘要仍与导入来源相等，随后移除临时 WAF 写入暂停规则，恢复新服务的发布能力。
 7. 保存最终来源快照、导入摘要、镜像 revision、数据库迁移位置及路由验收。旧 D1 / Worker 的删除须在约定保留窗口后另行执行，不能以 PR 合并代替资源删除授权。
+
+## 历史 D1 导入回放
+
+从 [`2a03bbb05e02fb7e9841149aa5bcb88a12e94fe9`](https://github.com/InKCre/ext-reg/tree/2a03bbb05e02fb7e9841149aa5bcb88a12e94fe9) 单独检出历史 Registry。该提交保存 D1 来源 schema、导入器、验收和配套 PostgreSQL 迁移。使用 Python 3.13、`pdm==2.28.0`、`hishel==1.4.0` 和 `unearth==0.18.3` 安装该版本的锁定依赖。
+
+将可信的历史快照转换为 SQLite 文件，先运行 `PRAGMA integrity_check` 和 `PRAGMA foreign_key_check`。通过 `MIGRATION_DATABASE_URL` 指定专用空 PostgreSQL 目标的 owner 连接。演练使用独立实例，因为迁移会创建实例级角色 `registry_app`。从历史 checkout 依次执行：
+
+```bash
+pdm install --frozen-lockfile
+pdm run tortoise -c inkcre_extension_registry.migration_config.TORTOISE_ORM upgrade
+pdm run python -m inkcre_extension_registry.import_d1 /path/to/snapshot.sqlite
+pdm run python -m inkcre_extension_registry.import_d1 /path/to/snapshot.sqlite --verify-only
+```
+
+两次命令的逐表行数和摘要应一致。先导入并核验固定版本的 schema，再按目标服务版本向前迁移。演练可在独立的一次性 PostgreSQL 实例运行历史 checkout 的 `pdm run python scripts/check_registry.py`，以 `REGISTRY_TEST_DATABASE_URL` 指定空库。该检查自建合成 D1 快照和本地 Moto S3。
 
 ## 故障恢复
 

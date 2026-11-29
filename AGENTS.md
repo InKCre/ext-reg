@@ -8,7 +8,7 @@ InKCre is a system of heterogeneous peers sharing one info-base. Extensions add 
 
 The Extension Registry is the public control plane for extension Releases and native Distributions. Registry, Toolkit, Host SDKs, and first-party Extensions are independent release units. The Toolkit must not create reverse dependencies into the Registry service.
 
-Registry Release, deployment `installed`, Peer `enabled`, and process/browser `running` are four distinct authorities. Conflating them produces broken lifecycle behavior.
+The Registry owns releases. The info-base records deployment Extension identity, each Peer's exact distribution selection, and enablement intent. The Host reports what actually runs.
 
 ## Knowledge Owners
 
@@ -24,11 +24,11 @@ Registry Release, deployment `installed`, Peer `enabled`, and process/browser `r
 
 ## Repository Map
 
-- `src/inkcre_extension_registry/`: Registry contracts and Worker service (Python)
-- `src/worker.py`: Cloudflare Worker entrypoint
+- `src/inkcre_extension_registry/`: Registry contracts, CPython service, and command entry point
+- `src/inkcre_extension_registry/migrations/`: active PostgreSQL migrations
 - `toolkit/`: independently released developer and delivery tooling (Python, `inkcre_extension_toolkit`)
 - `contracts/`: generated schemas and OpenAPI; never edit by hand
-- `migrations/`: checked-in D1 schema history (append-only after deployment)
+- `migrations/`: historical D1 source schema for pinned recovery replay
 - `scripts/`: contract generation, verification, and release tooling
 - `runtimes/`: runtime topology for local and preview
 - `docs/30-unit-tdd/`: internal design
@@ -39,9 +39,9 @@ Registry Release, deployment `installed`, Peer `enabled`, and process/browser `r
 
 - Default to Python. Use TypeScript only at a browser or `impl-ts` seam.
 - Keep manifest and protocol truth language-neutral.
-- Install with `uv sync --frozen && pnpm install --frozen-lockfile`. Exact commands live in `package.json` and `pyproject.toml`.
+- Follow the [pinned PDM and pnpm setup](CONTRIBUTING.md). The [local development guide](docs/40-deployment/local-development.md) owns test database and service startup.
 - Never hand-edit `contracts/*`; change the source model or route and run `pnpm contracts:generate`.
-- Treat checked-in D1 migrations as append-only after deployment. Production resource mutation requires a separate, explicit authorization.
+- Use append-only changes for deployed PostgreSQL migrations. Production resource mutation requires separate, explicit authorization.
 
 ## Governance And Workflow
 
