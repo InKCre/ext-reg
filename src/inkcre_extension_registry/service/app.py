@@ -1242,7 +1242,14 @@ def create_app() -> FastAPI:
             descriptor = await _repository(request).module_federation_public_file(
                 extension_name, version, relative_path, media_type
             )
-            return await _public_response(request, descriptor)
+            response = await _public_response(request, descriptor)
+            # Document sandboxing must not apply to JavaScript responses: CSP
+            # sandbox also blocks Worker initialization, unlike script subresources.
+            if media_type in {"text/html", "text/xml", "application/xml"} or media_type.endswith(
+                "+xml"
+            ):
+                response.headers["Content-Security-Policy"] = "sandbox"
+            return response
         except ModuleFederationValidationError as error:
             raise HTTPException(status.HTTP_404_NOT_FOUND, "asset does not exist") from error
         except Exception as error:
