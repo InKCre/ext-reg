@@ -139,6 +139,20 @@ def publish(project: Path, wheel: Path, source_revision: str) -> None:
 
 
 def verify(core: Path) -> None:
+    untracked = output(
+        "git",
+        "ls-files",
+        "--others",
+        "--exclude-standard",
+        "--",
+        "src",
+        "toolkit",
+        "runtimes/core-py",
+        "scripts/verify_registry_peer.py",
+        cwd=ROOT,
+    )
+    if untracked:
+        raise RuntimeError(f"Stage new Registry candidate inputs before building:\n{untracked}")
     with TemporaryDirectory(prefix="inkcre-cross-repo-") as directory, ExitStack() as stack:
         scratch = Path(directory)
         core_candidate = json.loads(output("pdm", "run", "core:candidate", cwd=core))
