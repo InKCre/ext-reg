@@ -8,6 +8,8 @@ v2 prepare 只接受路径指定的一个原生元数据对象。关联元数据
 
 v1 仅保留历史统一发行读取；所有旧控制写入返回 410。新独立发行不进入 v1 目录。历史 DTO 不增加 distribution 字段，迁移时冻结当时已具有文件的可见关联，不能用后来完成的空关联改变历史 DTO。历史描述与全局文档采用保守状态投影：旧发行状态及关联原生状态共同约束，任一关联 blocked 不能经旧入口绕过。类型明确的 wheel/MF URL 检查自己的原生状态。
 
+部署共享配置、业务状态与安装／启用选择的边界见 [Hub 发行与安装合同](../_shared/20-product-tdd/extension-release-and-installation.md#部署共享状态与-peer-参与)。本仓当前 [HTTP 契约](../../contracts/openapi.json)覆盖 Registry 发行。判断其他扩展来源是否可用时，应查看目标宿主版本及其已经交付的来源接入能力。
+
 ## Native Admission and Reads
 
 The Python surface admits bounded wheel uploads through `/legacy/`, validates
