@@ -14,10 +14,10 @@
 | 要回答的问题 | 修改前 | 修改后及事实来源 |
 | --- | --- | --- |
 | 用户选发行后到哪里安装？旧链接能否继续使用？ | README 只提公共目录，需自行找到 Registry Web，扩展分发与返回目标不可见 | README → Registry Web「Public discovery」→ 路由、模板及 HTTP 检查，明确 Python/MF、自定义 App origin、旧参数兼容及两参数冲突 400 |
-| 作者怎样拿到 CLI、分别发布 wheel、Remote 或文档？ | README 用未指明来源的 pip 安装，Toolkit README 和文档示例将 0.3 与 v2 参数混用 | README → Toolkit README → 正式 GitHub Release wheel、Hub 的 Python 发布示例、Publisher 或静态文档协议。CLI 对精确坐标及候选参数有可执行定义 |
+| 作者怎样拿到 CLI、分别发布 wheel、Remote 或文档？ | README 用未指明来源的 pip 安装，Toolkit README 和文档示例将 0.3 与 v2 参数混用 | README → Toolkit README → 正式 GitHub Release wheel、Hub 的 Python 发布示例、Publisher 或静态文档协议。CLI 对精确坐标及候选参数有可执行定义。Web Runtime 查询新文档时须传精确分发，省略该参数走历史 v1 |
 | 新贡献者怎样启动服务、跑本地检查？ | README／AGENTS 指向 uv 和 Worker，CONTRIBUTING 声称有 Pyodide Worker build | README 或 AGENTS → CONTRIBUTING → 本地开发「验证」→ Python、PDM、pnpm、一次性实例和 CI 容器检查。独立实例要求覆盖迁移创建实例级角色 |
 | 评审者从哪里得到目标 PR 的 URL 和真实样例？ | 有预览基础设施说明，缺少从 PR 状态与 SHA 到数据和实际安装的顺序 | README → PR 预览「找到并验收候选」→ `ext-reg preview`、run summary、`/livez`、seed 脚本。区分 URL 回跳和 Web App 请求预览 Registry 后的实际安装，保留 trusted controller 与候选镜像 revision 区别 |
-| 运维可否用旧服务回退？历史恢复材料在哪里？ | README 仍称 Worker/D1 当前运行，生产 runbook 将两次迁移时间线、执行机路径和当前操作混排 | README → 生产 runbook → 工作流、同库不兼容维护窗口与 D1 首迁历史。可恢复快照与前滚判断在 runbook，历史事实可回读对应 revision，已核实的本机路径移到长期 checkout 忽略的 Agent 指南 |
+| 运维可否用旧服务回退？历史恢复材料在哪里？ | README 仍称 Worker/D1 当前运行，生产 runbook 将两次迁移时间线、执行机路径和当前操作混排 | README → 生产 runbook → 工作流、同库不兼容维护窗口与 D1 首迁历史。现有生产 controller 对所有 deploy 都要求 web formation 为 0。可恢复快照与前滚判断在 runbook，历史事实可回读对应 revision，已核实的本机路径移到长期 checkout 忽略的 Agent 指南 |
 | 如何从旧 Web Runtime 路径找兼容信息？ | `client-web-runtime.md` 重命名后旧入口消失 | 原路径和原标题锚点 → 当前 Web Runtime「名称迁移与交付」，保留旧不可变发行、别名与新包发布条件 |
 | 跨仓联合 SDK 可以同 PR 准备版本吗？ | 只在本地开发尾部用 #58 的当时条件表述 | CONTRIBUTING → CI label 与可执行检查。可重复例外与仍有效约束留贡献入口；#58 的授权、候选版本及事实留历史 PR |
 
