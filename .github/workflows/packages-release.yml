@@ -138,7 +138,7 @@ jobs:
           pnpm install --frozen-lockfile
 
       - name: Check package contracts before building release assets
-        run: pnpm contracts:check && pnpm format:check && pnpm lint && pnpm type-check
+        run: pnpm check:static
 
       - name: Verify managed package versions
         run: |
