@@ -13,7 +13,7 @@ filtering. Search is a case-insensitive substring of the canonical name or
 nickname; filtering combines with search. An empty Registry and empty search
 results have different recovery actions. The page remains useful without JavaScript.
 
-`/explore/{namespace}/{name}?distribution=python|module_federation` displays independently published native releases. Web is the default distribution; switching distribution selects its own version list. Versions are sorted by SemVer; the default
+`/explore/{namespace}/{name}?distribution=python|module_federation` displays independently published native releases. When no distribution is specified, the page uses Web if available and otherwise tries Python. The distribution switch appears only if the other distribution has a published release. Switching preserves the App origin and loads that distribution’s version list. Versions are sorted by SemVer; the default
 selection is the highest stable version, or the highest pre-release if there
 is no stable release. The optional `version` query selects an exact published
 version. Missing or withdrawn versions return a human-readable 404. Existing

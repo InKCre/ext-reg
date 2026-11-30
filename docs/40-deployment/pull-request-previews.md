@@ -4,7 +4,7 @@
 
 在同仓 PR 的精确 head 上打开 **ext-reg preview** 状态。交付成功时状态链接指向预览 URL，失败时指向 workflow run。该 run 的 summary 记录预览 URL 与来源 SHA；访问预览的 `/livez` 并比较 `revision` 与要验收的 commit。Fork PR 不交付预览。
 
-打开预览目录，选择 **Python** 分发，核对播种的 `inkcre/rss` 精确发行、Simple 索引和 wheel，再走完任务要求的用户路径。若测试 Web App 实际安装，把测试部署配置指向该预览 Registry，并检查真实请求目标。能点击回跳或打开确认页只验证导航。需要测试其他未发布候选产物时，按任务选择向隔离预览写入，或使用 [Toolkit 构建静态 facade](../../toolkit/README.md)。记录来源、目标和实际观察，再做结论。
+在预览目录打开 RSS 详情。如页面提供分发切换，选择 **Python**，再核对播种的 `inkcre/rss` 精确发行、Simple 索引和 wheel，再走完任务要求的用户路径。若测试 Web App 实际安装，把测试部署配置指向该预览 Registry，并检查真实请求目标。能点击回跳或打开确认页只验证导航。需要测试其他未发布候选产物时，按任务选择向隔离预览写入，或使用 [Toolkit 构建静态 facade](../../toolkit/README.md)。记录来源、目标和实际观察，再做结论。
 
 ## 资源与交付
 
