@@ -1,10 +1,10 @@
 # 本地开发
 
-Registry 使用 Python 3.13、PDM 和 Node 22 / pnpm。Node 只用于现有设计样式、契约及独立 Web Runtime 包的构建；服务进程只运行 Python。
+先按[贡献指南](../../CONTRIBUTING.md)安装冻结依赖。服务进程只运行 Python。Node 工具用于样式、契约及独立 Web Runtime 包构建。
 
 ## 从 Registry 工作树联调 Python Peer
 
-在 Registry 工作树安装锁定的开发依赖后运行：
+在 Registry 工作树运行：
 
 ```sh
 pdm run registry:verify-peer ../impl-py
@@ -41,12 +41,6 @@ pdm run registry:verify-browser ../impl-ts --core-receipt /path/to/core-receipt.
 
 ## 独立运行 Registry
 
-```bash
-python -m pip install -r requirements-pdm.txt
-pdm install --frozen-lockfile
-pnpm install --frozen-lockfile
-```
-
 配置 `DATABASE_URL`、`PUBLIC_ORIGIN`、`S3_ENDPOINT_URL`、`S3_BUCKET` 和标准 AWS 凭据 `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY`。启用插件文档托管时，另设 `DOCUMENTATION_ORIGIN_TEMPLATE`，例如本地的 `http://{snapshot}.docs.localhost`；模板必须把 32 位快照标识放在第一个 DNS label，可带固定前后缀，使每份不可变快照拥有独立 origin。数据库必须是 PostgreSQL；远程连接默认验证 TLS，localhost 可以不启用 TLS。`PUBLIC_ORIGIN` 是 HTTPS origin，本地允许 localhost HTTP，不含路径。文档内容 origin 在生产必须使用 HTTPS；本地只允许 `.localhost`。文件配置是 dotenv 数据，不应当作 shell 脚本执行；应用从进程环境读取配置。
 
 生产内容域可以与管理站使用同一可注册域。这样部署时，作者提供的 HTML/JS 可能接收或干扰父域 Cookie；不得在共享父域设置敏感 Cookie。需要浏览器级站点隔离时，应改用独立可注册域，例如 `registry.example.com` 与 `{snapshot}.exampleusercontent.net`。域名应采用 ASCII/Punycode 配置。
@@ -59,6 +53,8 @@ pdm run python -m inkcre_extension_registry
 默认监听 8000，平台通过 `PORT` 指定端口。`/`、`/explore/<namespace>/<name>`、`/publish` 和全部 API 使用同一服务。新库显示真实空态；启动和迁移不会创建示例数据。运维可通过 `pdm run python -m inkcre_extension_registry.admin grant <namespace> --label <label>` 从标准输入登记随机 token，通过 `revoke` 按 namespace 和 label 撤销。不要把 token 写进命令行、日志或仓库。
 
 修改模型后运行 `pnpm db:makemigrations`，审查生成的迁移。Tortoise 1.1 的 `CreateModel` 不会把 `Meta.constraints` 写入数据库，因此新表的 CHECK 约束须使用原生 `AddConstraint` 操作显式添加，参照初始迁移；真实 PostgreSQL 的非法数据验收用于防止约束仅存在于模型描述中。`pnpm db:migrate` 只向前执行；上线后只能追加迁移，修复通过后续迁移完成。交付必须以 `MIGRATION_DATABASE_URL` 指定 owner 连接，服务的 `DATABASE_URL` 使用普通 `registry_app`。本地单账号开发仍可省略迁移变量并复用 `DATABASE_URL`。权限迁移创建 NOLOGIN 角色；生产和预览控制器在迁移后通过 `scripts/registry_database.py` 设置独立密码并启用登录。服务不在请求或启动期间迁移。
+
+## 验证
 
 `pnpm check:static` 检查源码、样式和生成契约，可以在准备数据库前运行。完整门禁和包发布 CI 复用此入口。绑定校验在临时目录运行生成器，`pnpm contracts:generate` 用于有意更新契约时写回工作树。
 
@@ -76,8 +72,4 @@ Registry 通过不可变 Git commit 安装 `InKCre/ui` 的 `@inkcre/ui-web` 公�
 
 Toolkit、Core Runtime 与 Web Runtime 保持各自的版本和发布机制。`pnpm build` 构建这些独立产物；Registry 的容器部署不会发布它们，也不会引入单独的前端部署流程。 Web Runtime 的 Core SDK 开发依赖使用官方预构建 GitHub Release tgz，完整性记录在 pnpm 锁文件中；构建无需跨仓检出源码或运行 SDK 准备脚本。
 
-`pnpm packages:check` 在构建后创建独立虚拟环境，安装候选 Registry、Toolkit 和 Python Runtime wheel，再执行 `pip check` 和服务 import。验收用安装后的 Toolkit CLI 生成文档和静态目录，Python Runtime 从该目录的本地 HTTP Simple 索引通过标准 pip 下载并安装精确发行。该检查需要包索引访问并随 `pnpm check` 运行。Registry 的文档 API 要求 Toolkit `>=0.5,<0.6`。Python 改动在所属 project 的 `.changes/` 记录 Towncrier fragment；Web Runtime 使用 `.changeset/`。合并普通改动后，Version PR 才准备版本与 changelog，正式产物只从准备完成的 `main` 发布。
-
-本次独立原生发行与 Peer 参与模型需要先生成候选 SDK 版本才能跨仓验证：Registry 0.3、Toolkit 0.5、Python Runtime 0.2 由既有 `scripts/release.py prepare` 生成，Web Runtime 0.4 由 Changesets 生成，相关 intents 已消费，后续不能再次升版。PR 58 使用维护者授予的 `coordinated-sdk-version-preparation` label 声明同一 PR 内包含功能与机械版本准备。CI 监听 label 添加/移除并从 PR metadata 决定是否传递 `--allow-feature-version-preparation`；日志显示该用途。这个开关只解除行为文件分类限制，仍要求版本/changelog 一致、版本前进、对应 fragments 已消费及全部质量检查。无 label 默认保持原有严格规则。本地完整验收使用 `BASE_REVISION=<base SHA> RELEASE_CHECK_ARGS=--allow-feature-version-preparation pnpm check`。
-
-该候选例外不改变 canonical package 发布触发器、production environment 或 protected-main 权威；Git exact package 与真实 pack 只用于此次有界资格验证。正式包与生产数据库仍按既有发布边界交付。
+`pnpm packages:check` 在构建后创建独立虚拟环境，安装候选 Registry、Toolkit 和 Python Runtime wheel，再执行 `pip check` 和服务 import。验收用安装后的 Toolkit CLI 生成文档和静态目录，Python Runtime 从该目录的本地 HTTP Simple 索引通过标准 pip 下载并安装精确发行。该检查需要包索引访问并随 `pnpm check` 运行。服务对 Toolkit 的版本窗口见 [`pyproject.toml`](../../pyproject.toml)，发行流程见[贡献指南](../../CONTRIBUTING.md#pull-requests-and-releases)。

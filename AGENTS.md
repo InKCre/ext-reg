@@ -24,13 +24,13 @@ The Registry owns releases. The info-base records deployment Extension identity,
 
 ## Repository Map
 
-- `src/inkcre_extension_registry/`: Registry contracts, CPython service, and command entry point
+- [`src/inkcre_extension_registry/`](src/inkcre_extension_registry/): Registry contracts and CPython service. [`__main__.py`](src/inkcre_extension_registry/__main__.py) is the service entrypoint.
 - `src/inkcre_extension_registry/migrations/`: active PostgreSQL migrations
 - `toolkit/`: independently released developer and delivery tooling (Python, `inkcre_extension_toolkit`)
 - `contracts/`: generated schemas and OpenAPI; never edit by hand
 - `migrations/`: historical D1 source schema for pinned recovery replay
 - `scripts/`: contract generation, verification, and release tooling
-- `runtimes/`: runtime topology for local and preview
+- `runtimes/`: independent [Core Python](docs/30-unit-tdd/core-python-runtime.md) and [Web](docs/30-unit-tdd/web-runtime.md) Extension Host runtimes
 - `docs/30-unit-tdd/`: internal design
 - `docs/40-deployment/`: runtime and delivery truth
 - `tasks/`: volatile task packets

@@ -73,8 +73,8 @@ management. Namespace and credential issuance remains an operator responsibility
 
 ## Design ownership
 
-`@inkcre/ui-web` is the existing package released by the sibling `design`
-repository (`InKCre/ui`). Registry installs the package from its immutable public release commit
+`@inkcre/ui-web` is the existing package owned by the sibling [`InKCre/ui`](https://github.com/InKCre/ui)
+repository. Registry installs the package from its immutable public release commit
 using pnpm’s Git subdirectory support, and imports its public Sass styles, token maps,
 and functions. This avoids requiring private GitHub Packages access in public CI;
 compiled Vue exports are not part of this consumer contract. Colors, typography families, and common spacing/radius vocabulary
