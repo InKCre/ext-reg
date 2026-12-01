@@ -49,7 +49,7 @@
 
 ## 用 Toolkit 发布
 
-使用 Toolkit 0.3.x 的 `cli` extra。先用自己的 SSG 生成输出目录，再保存候选：
+使用[支持 Registry v2 的 Toolkit CLI](../../toolkit/README.md)。`pack` 和 `show` 均要求 `--distribution`。先用自己的 SSG 生成输出目录，再保存候选：
 
 ```bash
 inkcre-ext docs pack --site ./site-output --output ./docs-candidate \
@@ -82,4 +82,4 @@ Toolkit 仅做 best-effort 交付：网络错误、500/502/503/504 或无法解�
 
 400 表示输入或归档不合法，401/403 表示发布权限错误，404 表示目标不存在或不公开，409 表示 association/内容/候选身份冲突或写入前提不满足，411/413/415 表示传输不被接受，451 表示 Release 被封禁，503 表示文档托管尚未配置。更换内容指针只发生在所有资源 staging 成功之后；提交前失败不会改变原指针，提交后丢失响应不会撤销已完成的发布。
 
-Toolkit 0.5 的文档 pack/show 命令必须提供 `--distribution`；新稳定入口为 `/v2/documentation/{namespace}/{name}/{distribution}/{version}/{scope}/{path}`。历史 `/documentation/...` 与隔离快照 URL 保留读取，旧 v1 写入返回 410。
+新稳定入口为 `/v2/documentation/{namespace}/{name}/{distribution}/{version}/{scope}/{path}`。历史 `/documentation/...` 与隔离快照 URL 保留读取，旧 v1 写入返回 410。

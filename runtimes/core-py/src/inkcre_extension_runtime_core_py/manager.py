@@ -129,18 +129,20 @@ class ExtensionManager:
     ) -> RunningExtension:
         from .publication import ExtensionRuntimeClaim, ExtensionRuntimeClaimConflictError
 
+        runtime_id = model.name.partition("/")[2]
+        entry_point = acquired.record.python.entry_point
+        if entry_point.name.replace("_", "-") != runtime_id:
+            raise ExtensionCompatibilityError(
+                "Python entry point does not represent the installed Extension identity"
+            )
+        modules = DistributionModules(acquired)
         try:
-            claim = ExtensionRuntimeClaim.acquire(acquired.record.python.entry_point.name)
+            claim = ExtensionRuntimeClaim.acquire(runtime_id)
         except ExtensionRuntimeClaimConflictError as error:
             raise ExtensionStateConflictError(str(error)) from error
-        modules = DistributionModules(acquired)
         extension_class: type[ExtensionBase] | None = None
         try:
             extension_class = modules.load(ExtensionBase)
-            if extension_class.__extid__ != acquired.record.python.entry_point.name:
-                raise ExtensionCompatibilityError(
-                    "Extension identity differs from installed entry point"
-                )
             extension_class.bind(model)
             extension_class.on_start(self.fastapi_app)
             modules.assert_origins()

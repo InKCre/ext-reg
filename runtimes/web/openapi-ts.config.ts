@@ -6,5 +6,5 @@ export default defineConfig({
     path: 'src/generated',
     clean: true,
   },
-  plugins: ['@hey-api/typescript', '@hey-api/sdk', 'zod'],
+  plugins: ['@hey-api/typescript', 'zod'],
 })

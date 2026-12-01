@@ -20,8 +20,8 @@
     "prepare": "pnpm build",
     "build": "tsdown --platform neutral",
     "check:boundaries": "pnpm build && node check-boundaries.mjs",
-    "check:bindings": "pnpm generate:bindings && git diff --exit-code -- src/generated",
-    "generate:bindings": "openapi-ts -f openapi-ts.config.ts && prettier --write src/generated",
+    "check:bindings": "node generate-bindings.mjs --check",
+    "generate:bindings": "node generate-bindings.mjs",
     "type-check": "tsc --noEmit",
     "pack": "pnpm pack"
   },

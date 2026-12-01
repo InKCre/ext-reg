@@ -15,10 +15,17 @@
   </header>
   <div class="detail-layout">
     <article class="detail-content">
+      {% if has_other_distribution %}
       <nav aria-label="Distribution">
-        <a href="/explore/{{ extension.name }}?distribution=python">Python</a>
-        <a href="/explore/{{ extension.name }}?distribution=module_federation">Web</a>
+        {% for kind, label in [("python", "Python"), ("module_federation", "Web")] %}
+          {% if kind == distribution %}
+          <span aria-current="page">{{ label }}</span>
+          {% else %}
+          <a href="/explore/{{ extension.name }}?distribution={{ kind }}&amp;app_origin={{ app_origin | urlencode }}">{{ label }}</a>
+          {% endif %}
+        {% endfor %}
       </nav>
+      {% endif %}
       <div class="section-heading">
         <h2>{{ "Python" if distribution == "python" else "Web" }} distribution</h2>
         <code>{{ release.version }}</code>

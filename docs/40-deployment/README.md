@@ -1,16 +1,8 @@
 # Deployment
 
-- [Local development](local-development.md)
-- [Production Registry](production-registry.md)
-- [Pull-request previews](pull-request-previews.md)
+- [本地开发](local-development.md)涵盖服务配置、迁移、隔离验收和 Python Peer／浏览器跨仓联调。
+- [PR 预览](pull-request-previews.md)涵盖精确候选、预置发行和资源生命周期。
+- [生产 Registry](production-registry.md)涵盖运行资源、维护窗口和恢复。
+- [贡献指南](../../CONTRIBUTING.md#pull-requests-and-releases)涵盖独立包的版本准备和发布。
 
-Workflow files and `Dockerfile` are executable delivery authority. These
-documents own the operational intent, safety boundaries, failure behavior, and
-recovery facts that those files cannot express clearly enough.
-
-Python release intent belongs to the Registry, Toolkit or Core Runtime
-`.changes/` directory and is prepared with Towncrier. Web Runtime release
-intent belongs to `.changeset/` and is prepared with Changesets. Generated
-Version PRs run the same required repository check through an explicit workflow
-dispatch; package publication waits for the prepared version on protected
-`main`. Registry service deployment remains an independent operation.
+[工作流](../../.github/workflows/)与 [Dockerfile](../../Dockerfile)定义可执行交付步骤。

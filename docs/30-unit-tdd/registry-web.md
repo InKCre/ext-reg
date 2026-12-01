@@ -13,7 +13,7 @@ filtering. Search is a case-insensitive substring of the canonical name or
 nickname; filtering combines with search. An empty Registry and empty search
 results have different recovery actions. The page remains useful without JavaScript.
 
-`/explore/{namespace}/{name}?distribution=python|module_federation` displays independently published native releases. Web is the default distribution; switching distribution selects its own version list. Versions are sorted by SemVer; the default
+`/explore/{namespace}/{name}?distribution=python|module_federation` displays independently published native releases. When no distribution is specified, the page uses Web if available and otherwise tries Python. The distribution switch appears only if the other distribution has a published release. Switching preserves the App origin and loads that distribution’s version list. Versions are sorted by SemVer; the default
 selection is the highest stable version, or the highest pre-release if there
 is no stable release. The optional `version` query selects an exact published
 version. Missing or withdrawn versions return a human-readable 404. Existing
@@ -73,8 +73,8 @@ management. Namespace and credential issuance remains an operator responsibility
 
 ## Design ownership
 
-`@inkcre/ui-web` is the existing package released by the sibling `design`
-repository (`InKCre/ui`). Registry installs the package from its immutable public release commit
+`@inkcre/ui-web` is the existing package owned by the sibling [`InKCre/ui`](https://github.com/InKCre/ui)
+repository. Registry installs the package from its immutable public release commit
 using pnpm’s Git subdirectory support, and imports its public Sass styles, token maps,
 and functions. This avoids requiring private GitHub Packages access in public CI;
 compiled Vue exports are not part of this consumer contract. Colors, typography families, and common spacing/radius vocabulary
