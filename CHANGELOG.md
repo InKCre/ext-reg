@@ -5,6 +5,28 @@ This changelog records notable changes to the Registry service. It is generated 
 
 <!-- towncrier release notes start -->
 
+## 0.4.0 - 2026-12-02
+
+### Added
+
+- 支持从工作树和 CI 验收 Registry 实际交付的 Module Federation 扩展，记录三个仓库的候选版本。 (#browser-delivery-verification)
+
+### Changed
+
+- Registry 安装交接统一使用 `app_origin`，继续接收旧 `client_origin` 链接；拒绝冲突目标，目录导航和安装返回保持同一 Web App。 (#web-app-naming)
+- Registry 日常验收和安装包移除一次性 D1 导入器。旧 D1 快照可按生产手册从固定历史版本回放。 (#retire-d1-import)
+
+### Fixed
+
+- Registry 候选和发行镜像跨源码版本复用基础构建缓存；候选可联调实际 Python Peer 的扩展安装和重启。 (#cross-repository-candidate)
+- 允许同版本的不同平台 wheel 共用内容相同的 Core Metadata 对象，修复第二个合法 wheel 上传时的唯一性冲突；保留文件对象键及分发文件名唯一约束。 (#shared-wheel-metadata)
+- 扩展详情页只显示已有公开发行的分发切换入口，并在切换 Python 与 Web 时保留最初选择的 Web App。
+
+### Security
+
+- 提高 Registry HTTPS 依赖下限至 certifi 2026.10.19 与 urllib3 2.8，排除受已知 CA 信任及 HTTP/TLS 公告影响的版本。 (#https-dependencies)
+- Registry 对 Module Federation 制品中的 HTML 和 XML 文档（含 XHTML、SVG）响应添加 CSP sandbox，限制直接浏览的文档使用 Registry 同源权限；保留 JavaScript、CSS、缓存和跨域加载行为。 (#registry-asset-document-isolation)
+
 ## 0.3.1 - 2026-10-27
 
 ### Fixed
