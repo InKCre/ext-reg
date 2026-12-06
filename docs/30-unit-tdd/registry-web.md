@@ -90,9 +90,8 @@ Rendering depends on product data, selected release, and the current route.
 Templates, links, controls, and browser styles contain no preview/production
 switch. Instance origin and storage connections belong to runtime configuration.
 
-Remote previews run the same CPython image with an isolated PostgreSQL branch and R2 bucket. Their
-resource lifecycle and source identity belong to the delivery controller; see
-[Pull-Request Previews](../40-deployment/pull-request-previews.md).
+The retired hosted previews ran the same CPython image with an isolated PostgreSQL
+branch and R2 bucket. See [Legacy pull-request previews](../40-deployment/pull-request-previews.md).
 
 Registry follows the Web app product surface: the 32px geometric InKCre logo,
 InkHeader spacing and typography, square InkButton-style controls, bordered
