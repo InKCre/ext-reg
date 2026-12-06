@@ -59,15 +59,16 @@ lock. The Web Version PR consumes Changesets. Registry production deployment
 remains separate from package publication even though the service has its own
 version and changelog.
 
-Every protected-main update reconciles both kinds of Version PR and publishes
-prepared package versions. Python packages with pending fragments wait for the
-Python Version PR instead of silently treating an existing tag as successful
-publication. Existing releases are left unchanged.
+When ready to prepare package versions, run **Release Extension packages** on
+`main` from Actions, or use `gh workflow run packages-release.yml --ref main`.
+It creates or updates the Version PRs for packages with pending fragments. On each
+generated PR, a maintainer selects **Approve workflows to run** to start normal
+pull-request CI. Review the prepared versions and changelogs and merge once the
+required checks pass against current `main`. If `main` advances, run the release
+workflow again to refresh the Version PRs.
 
-Generated Version PR branches are checked through an explicit workflow dispatch.
-GitHub deliberately prevents ordinary `GITHUB_TOKEN` pushes from recursively
-starting `pull_request` workflows; the dispatch attaches the normal required
-check to the generated head commit without bypassing branch protection.
+Each protected-main push publishes prepared package versions. Packages with
+pending fragments wait for their Version PR. Existing releases are left unchanged.
 
 Package publication runs static and generated-contract checks, then builds its
 own release assets. The Registry database journey remains in repository CI; it

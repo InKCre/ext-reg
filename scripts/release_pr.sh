@@ -21,4 +21,3 @@ if [ -z "$number" ]; then
     --title "chore(release): prepare Python packages" \
     --body "Generated from checked protected main. This pull request prepares Python versions and changelogs; it publishes nothing."
 fi
-gh workflow run ci.yml --ref release/python -f base_revision="$GITHUB_SHA"

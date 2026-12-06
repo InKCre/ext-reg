@@ -4,19 +4,20 @@ on:
   push:
     branches:
       - main
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: extension-package-release-main
+  group: ${{ github.event_name == 'push' && 'extension-package-release-main' || format('extension-package-preparation-{0}', github.ref) }}
   cancel-in-progress: false
 
 jobs:
   reconcile:
     name: Reconcile Web Runtime release plan
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     permissions:
-      actions: write
       contents: write
       pull-requests: write
     runs-on: ubuntu-latest
@@ -41,7 +42,6 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       - name: Create or update the package Version PR
-        id: changesets
         uses: changesets/action@198f833dd7d863100ea6e28967bc9a9fdefadb0a # v2.1.0
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
@@ -52,18 +52,10 @@ jobs:
           create-github-releases: false
           push-git-tags: false
 
-      - name: Run required checks for the generated Version PR
-        if: steps.changesets.outputs['has-changesets'] == 'true'
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          branch=$(gh pr view "${{ steps.changesets.outputs['pr-number'] }}" --json headRefName --jq .headRefName)
-          gh workflow run ci.yml --ref "$branch" -f base_revision="$GITHUB_SHA"
-
   reconcile-python:
     name: Reconcile Python release plan
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     permissions:
-      actions: write
       contents: write
       pull-requests: write
     runs-on: ubuntu-latest
@@ -94,6 +86,7 @@ jobs:
 
   publish:
     name: Publish Extension package releases
+    if: github.event_name == 'push'
     permissions:
       contents: write
     runs-on: ubuntu-latest
