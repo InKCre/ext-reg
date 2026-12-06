@@ -1,5 +1,7 @@
 # 生产 Registry 与 PostgreSQL 切换
 
+官方公开服务于 2026 年 12 月 2 日停用，Heroku production dyno 已缩为零，生产和 PR 预览部署工作流已停用。下文记录旧服务的拓扑与恢复流程。新扩展从[发布者仓库](https://github.com/InKCre/docs/blob/main/20-product-tdd/extension-release-and-installation.md#从发布者仓库发现和安装)交付。
+
 公开 Registry 的 Web、API、静态资源和原生分发由同一 CPython / FastAPI 容器提供，元数据写入 Registry 专用 Neon PostgreSQL，产物写入私有 R2。确认部署版本时查询 [`/livez`](https://registry.inkcre.dev/livez)，并核对当前交付记录。代码合入和包发布各有独立流程。
 
 [生产工作流](../../.github/workflows/production.yml)仅接受精确 current-main SHA。`verify` 执行仓库检查、用 production 环境凭据只读查询已配置的 Heroku app 并确认 container stack，再构建镜像。此操作不要求停止 web。应先完成预检，再安排停机，避免在维护窗口内才发现凭据过期或 app 不可访问。`deploy` 在受保护环境中重新核验 main 后，才检查旧 web formation 与进程是否均已停止，再迁移数据库、配置独立的运行凭据、发布同一镜像并验证公开 origin。即使本次没有不兼容迁移，当前 controller 也要求 web formation 为 0。D1 数据导入、路由切换和旧资源删除需要运营方另行安排。
