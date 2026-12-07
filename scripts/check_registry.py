@@ -15,12 +15,14 @@ import logging
 import os
 import secrets
 import zipfile
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from unittest.mock import patch
 from urllib.parse import quote
 
 import httpx
 import psycopg
+from asyncpg.exceptions import ForeignKeyViolationError
 from check_documentation import check_documentation
 from moto.server import ThreadedMotoServer
 from registry_database import configure_runtime_login
@@ -30,8 +32,10 @@ from tortoise.context import TortoiseContext
 from tortoise.migrations.autodetector import MigrationAutodetector
 from tortoise.migrations.executor import MigrationExecutor, MigrationTarget
 from tortoise.migrations.graph import MigrationKey
+from tortoise.transactions import in_transaction
 
 from inkcre_extension_registry.service import database as db
+from inkcre_extension_registry.service import repository
 from inkcre_extension_registry.service.app import create_app
 from inkcre_extension_registry.service.settings import database_config
 
@@ -237,7 +241,9 @@ async def journey(client: httpx.AsyncClient, token: str, other_token: str, artif
     )
     py_record = (await request("POST", python_path + "/publish", private=True)).json()
     assert py_record["distribution"] == "python" and py_record["module_federation"] is None
-    await request("POST", python_path + "/publish", private=True)
+    assert py_record["state"] == "published" and py_record["python"]
+    retry = await request("POST", python_path + "/publish", private=True)
+    assert retry.json() == py_record
     py_versions = (await request("GET", root + "/python")).json()["releases"]
     mf_versions = (await request("GET", root + "/module_federation")).json()["releases"]
     assert [r["version"] for r in py_versions] == ["1.0.0"] and [
@@ -307,14 +313,20 @@ async def journey(client: httpx.AsyncClient, token: str, other_token: str, artif
     ]
     assert "sandbox" not in ui_policy
     yank_reason = "withdraw Python only"
-    await request("POST", python_path + "/yank", private=True, json={"reason": yank_reason})
+    yank = await request("POST", python_path + "/yank", private=True, json={"reason": yank_reason})
+    assert yank.json() == {**py_record, "state": "yanked"}
+    retry = await request("POST", python_path + "/yank", private=True, json={"reason": yank_reason})
+    assert retry.json() == yank.json()
+    await request("POST", python_path + "/yank", 409, private=True, json={"reason": "different"})
     yanked_project = (await request("GET", simple_path, headers=simple_headers)).json()
     assert [item["yanked"] for item in yanked_project["files"]] == [yank_reason] * 2
     assert (await request("GET", mf_path)).json()["state"] == "published"
     web_only = (await request("GET", "/explore/check/extension")).text
     assert 'aria-label="Distribution"' not in web_only
     await request("GET", package)
-    await request("POST", python_path + "/unyank", private=True)
+    restored = await request("POST", python_path + "/unyank", private=True)
+    assert restored.json() == py_record
+    await check_release_receipts(request, python_path, py_record)
     legacy = await db.Release.create(
         extension_id="check/extension",
         version="1.0.0",
@@ -341,6 +353,73 @@ async def journey(client: httpx.AsyncClient, token: str, other_token: str, artif
     await check_documentation(client, token, other_token, artifacts)
     await db.Credential.all().update(disabled=True)
     await request("GET", "/v2/publisher", 401, private=True)
+
+
+async def check_release_receipts(request, path: str, published: dict) -> None:
+    release = db.NativeRelease.filter(
+        extension_id=published["name"],
+        distribution=published["distribution"],
+        version=published["version"],
+    )
+
+    async def after_commit(command: str, intervening_change):
+        committed = asyncio.Event()
+        resume = asyncio.Event()
+
+        @asynccontextmanager
+        async def pause_after_commit():
+            async with in_transaction():
+                yield
+            committed.set()
+            await resume.wait()
+
+        # TaskGroup cancels the paused request if the change fails or never reaches the barrier.
+        async with asyncio.timeout(10), asyncio.TaskGroup() as group:
+            with patch.object(repository, "in_transaction", pause_after_commit):
+                response = group.create_task(request("POST", path + command, private=True))
+                await committed.wait()
+            await intervening_change()
+            resume.set()
+        return response.result().json()
+
+    async def restore():
+        await request("POST", path + "/unyank", private=True)
+
+    yank_receipt = await after_commit("/yank", restore)
+    assert yank_receipt == {**published, "state": "yanked"}
+    assert (await request("GET", path)).json() == published
+
+    async def block():
+        updated = await release.update(state="blocked")
+        assert updated == 1
+
+    # A published release makes this unyank idempotent. The later operator block affects GET.
+    unyank_receipt = await after_commit("/unyank", block)
+    assert unyank_receipt == published
+    await request("GET", path, 451)
+    for command in ("/publish", "/yank", "/unyank"):
+        await request("POST", path + command, 409, private=True)
+    await release.update(state="published")
+
+    @asynccontextmanager
+    async def fail_at_commit():
+        async with in_transaction() as connection:
+            yield
+            # The statement succeeds, but the deferred constraint rejects the actual COMMIT.
+            await connection.execute_script(
+                "CREATE TEMP TABLE receipt_commit_check (id integer PRIMARY KEY, "
+                "parent_id integer REFERENCES receipt_commit_check(id) INITIALLY DEFERRED) "
+                "ON COMMIT DROP; INSERT INTO receipt_commit_check VALUES (1, 2);"
+            )
+
+    with patch.object(repository, "in_transaction", fail_at_commit):
+        try:
+            await request("POST", path + "/yank", private=True)
+        except ForeignKeyViolationError as error:
+            assert error.constraint_name == "receipt_commit_check_parent_id_fkey"
+        else:
+            raise AssertionError("Rejected commit returned a successful command receipt")
+    assert (await request("GET", path)).json() == published
 
 
 async def check_catalog_handoff(request) -> None:

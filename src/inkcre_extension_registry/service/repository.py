@@ -37,6 +37,7 @@ from .storage import ArtifactStore
 
 logger = logging.getLogger(__name__)
 MF_STORAGE_CONCURRENCY = 4
+_NATIVE_RELEASE_ASSOCIATIONS = ("python", "python__files", "module_federation")
 
 
 class RegistryConflictError(RuntimeError):
@@ -116,7 +117,7 @@ def _release_query():
     return (
         db.NativeRelease.all()
         .select_related("extension")
-        .prefetch_related("python", "python__files", "module_federation")
+        .prefetch_related(*_NATIVE_RELEASE_ASSOCIATIONS)
     )
 
 
@@ -505,8 +506,8 @@ class RegistryRepository:
             locked = await self._locked_release(extension_name, version, distribution)
             if locked.state in {"yanked", "blocked"}:
                 raise RegistryStateError(f"cannot publish a {locked.state} Release")
+            await locked.fetch_related("extension", *_NATIVE_RELEASE_ASSOCIATIONS)
             if locked.state == "preparing":
-                await locked.fetch_related("python", "python__files", "module_federation")
                 if _publication_snapshot(locked) != _publication_snapshot(row):
                     raise RegistryConflictError(
                         "Release Distributions changed during publication; retry"
@@ -518,9 +519,8 @@ class RegistryRepository:
                 await locked.save(
                     update_fields=["state", "yank_reason", "published_at", "updated_at"]
                 )
-        result = await self.get_native_release(extension_name, version, distribution=distribution)
-        assert result is not None
-        return result
+            receipt = _descriptor(locked, public=True)
+        return receipt
 
     async def _release_objects_available(self, row: db.NativeRelease) -> bool:
         files = list(row.python.files) if row.python is not None else []
@@ -584,9 +584,9 @@ class RegistryRepository:
                 await row.save(update_fields=["state", "yank_reason", "updated_at"])
             else:
                 raise RegistryStateError(f"cannot yank a {row.state} Release")
-        result = await self.get_native_release(extension_name, version, distribution=distribution)
-        assert result is not None
-        return result
+            await row.fetch_related("extension", *_NATIVE_RELEASE_ASSOCIATIONS)
+            receipt = _descriptor(row, public=True)
+        return receipt
 
     async def unyank(
         self, extension_name: str, version: str, *, distribution: NativeDistribution
@@ -598,9 +598,9 @@ class RegistryRepository:
                 await row.save(update_fields=["state", "yank_reason", "updated_at"])
             elif row.state != "published":
                 raise RegistryStateError(f"cannot unyank a {row.state} Release")
-        result = await self.get_native_release(extension_name, version, distribution=distribution)
-        assert result is not None
-        return result
+            await row.fetch_related("extension", *_NATIVE_RELEASE_ASSOCIATIONS)
+            receipt = _descriptor(row, public=True)
+        return receipt
 
     async def prepared_python_distribution(
         self, namespace: str, normalized_project: str, project_version: str
