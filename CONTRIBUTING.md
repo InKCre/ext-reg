@@ -15,16 +15,7 @@ pnpm install --frozen-lockfile
 
 ## 共享文档
 
-Shared InKCre product truth and cross-unit contracts are mounted read-only from
-`InKCre/docs`. Initialize the pinned reference after cloning:
-
-```bash
-git submodule update --init --recursive docs/_shared
-```
-
-Do not edit `docs/_shared/**` from this repository. The repo-root
-`.agents/skills/edit-svc-shared-docs` wrapper points coding Agents to the
-canonical Hub-first edit and isolated ref-bump workflow.
+用 `git submodule update --init docs/_shared` 读取固定版本。[共享维护规则](https://github.com/InKCre/docs/blob/main/00-meta/submodule-operations.md)
 
 `pnpm check` 的检查与构建清单由 [`package.json`](package.json)定义。可先运行 `pnpm check:static`。全量检查要先配置全新的、一次性的 PostgreSQL 实例，详见[隔离验收数据库](docs/40-deployment/local-development.md#验证)。CI 另行检查已入主线的迁移未被改写，并启动构建好的 CPython 容器验证 HTTP，见 [Registry checks](.github/workflows/ci.yml)。
 

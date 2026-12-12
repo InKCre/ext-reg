@@ -12,9 +12,3 @@
 | 维护者要查内部架构和不同宿主行为 | [内部设计](30-unit-tdd/README.md)、[部署说明](40-deployment/README.md) |
 
 跨仓规则归 InKCre Hub。查[发行与安装合同](_shared/20-product-tdd/extension-release-and-installation.md)、[扩展文档托管合同](_shared/20-product-tdd/extension-documentation-hosting.md)或 [共享文档初始化与修改入口](../CONTRIBUTING.md#共享文档)。可执行事实以源码、schema、配置和 CI 为准。
-
-<!-- svc:begin navigation sha256=55c5c21e0087021bc7f81047e2ffe91f889b81829473655d86d78fbe2029d4f2 -->
-## SVC CLI
-
-Use `svc --help` and the installed SVC Skills for framework guidance. Project documentation outside this marked block remains Consumer-owned.
-<!-- svc:end navigation -->

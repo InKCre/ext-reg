@@ -1,0 +1,7 @@
+extend = "../pyproject.toml"
+
+[lint]
+extend-select = ["TID251"]
+
+[lint.flake8-tidy-imports.banned-api]
+"inkcre_extension_registry".msg = "Toolkit must work without the Registry service."
