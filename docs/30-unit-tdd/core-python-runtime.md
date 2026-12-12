@@ -61,3 +61,9 @@ Host 的事务实现。Runtime 层的 scripted 验证可证明 await、typed rou
 Runtime 的精确选择是 `(Peer, Extension, python, version)`，不再读取部署级全局版本或 enabled 列表。`RegistryReleaseClient` 只读取 v2 Python 原生发行；历史 wheel 内 schema 1 安装记录保持不变，版本表示其 Python 分发版本。宿主注入共享 Extension 模型与 `ParticipationStore`，业务 config/state 继续共用，安装与启用意图只作用于当前 Peer。
 
 `PipDistributionConsumer.download` 在调用者目录下载并验证 wheel，不修改解释器环境；`apply` 才调用 pip 安装并重新发现精确安装记录。宿主必须先停止整个 Peer，在安装后从新进程启动。Runtime manager 的 enable 仅发现已安装包，缺包时抛出 `ExtensionEnvironmentApplicationRequiredError`，不会在运行进程里隐式安装或替换依赖。`acquire` 仅作为已停止 Peer 的宿主组合调用，不能作为在线预检。
+
+## 兼容 Manager 的启停意图
+
+同步 Host 合同的 `ExtensionManager` 在确认精确安装包可用后保存启用意图，再启动扩展。缺包时仍要求在 Peer 停止后应用环境。停用先保存 false，再关闭运行实例。意图写入失败不触发启停。启动失败保留 true，可重试启用或在下次启动恢复。关闭失败保留 false 和未关闭实例，可再次停用。
+
+`startup` 只恢复当前选择，不重写启用意图。异步发现期间若撤回选择、换版或切换来源，迟到的发现结果不会启动扩展。发布后再次复核，发现意图已变化时撤销本次运行资源。每个扩展的启停在本地串行执行，其他 Peer 的写入以共享存储的读回值为准。旧 Host 的写入接口没有跨 Peer 的条件更新保证。

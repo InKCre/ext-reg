@@ -4,15 +4,18 @@ import asyncio
 import json
 import sys
 import tempfile
+import threading
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest import TestCase
+from unittest.mock import Mock, patch
 from urllib.request import urlopen
 
 from inkcre_extension_runtime_core_py import (
     ExtensionEnvironmentApplicationRequiredError,
     ExtensionManager,
     ExtensionRegistryError,
+    ExtensionStateConflictError,
 )
 from inkcre_extension_runtime_core_py.distribution import (
     AcquiredDistribution,
@@ -22,6 +25,91 @@ from inkcre_extension_runtime_core_py.release import (
     RegistryReleaseClient,
     require_python_association,
 )
+
+
+async def check_intent(manager, store, selection, installed):
+    name = selection.name
+    model = manager.get(name)
+    model.start, model.close = Mock(), Mock()
+    writes = []
+
+    def save(peer, extension, enabled):
+        assert (peer, extension) == ("check", name)
+        writes.append(enabled)
+        selection.enabled = enabled
+        return selection
+
+    store.set_participation_enabled.side_effect = save
+    store.list_participations.return_value = [selection]
+    check = TestCase()
+    model.start.side_effect = RuntimeError("cannot start")
+    with check.assertRaisesRegex(RuntimeError, "cannot start"):
+        await manager.enable(name)
+    assert selection.enabled and name not in manager.running
+
+    model.start.side_effect = None
+    await manager.startup(None)
+    assert name in manager.running and writes == [True]
+    active = manager.running[name]
+    store.set_participation_enabled.side_effect = RuntimeError("cannot save")
+    with check.assertRaisesRegex(RuntimeError, "cannot save"):
+        await manager.disable(name)
+    assert selection.enabled and manager.running[name] is active
+
+    store.set_participation_enabled.side_effect = save
+    model.close.side_effect = RuntimeError("cannot stop")
+    with check.assertRaisesRegex(RuntimeError, "cannot stop"):
+        await manager.disable(name)
+    assert not selection.enabled and name in manager.running
+    model.close.side_effect = None
+    await manager.disable(name)
+    assert name not in manager.running
+
+    loop = asyncio.get_running_loop()
+    for action in ("withdraw", "replace", "enable"):
+        selection.enabled = action != "enable"
+        selection.source_repository = None
+        writes.clear()
+        discovering = asyncio.Event()
+        resume = threading.Event()
+
+        def discover(*args, discovering=discovering, resume=resume):
+            loop.call_soon_threadsafe(discovering.set)
+            assert resume.wait(timeout=10)
+            return installed
+
+        with patch.object(AcquiredDistribution, "discover", discover):
+            operation = manager.enable(name) if action == "enable" else manager.startup(None)
+            pending = asyncio.create_task(operation)
+            try:
+                await asyncio.wait_for(discovering.wait(), timeout=5)
+                if action == "enable":
+                    await manager.disable(name)
+                elif action == "withdraw":
+                    selection.enabled = False  # Withdrawal from a different Peer.
+                else:
+                    selection.source_repository = "https://example.invalid/other"
+            finally:
+                resume.set()
+            if action == "enable":
+                with check.assertRaises(ExtensionStateConflictError):
+                    await pending
+            else:
+                await pending
+        assert writes == ([False] if action == "enable" else [])
+        assert selection.enabled == (action == "replace") and name not in manager.running
+
+    # A different Peer can also withdraw while a synchronous start hook is running.
+    selection.enabled = True
+    writes.clear()
+    model.start.side_effect = lambda: setattr(selection, "enabled", False)
+    await manager.startup(None)
+    assert not writes and not selection.enabled and name not in manager.running
+    model.start.side_effect = None
+
+    await manager.enable(name)
+    await manager.shutdown()
+    assert selection.enabled and name not in manager.running
 
 
 def main(origin: str) -> None:
@@ -73,7 +161,17 @@ def main(origin: str) -> None:
 
         installed = consumer.apply(wheel, release, association, host)
         assert installed.entry_point.load().marker == "preview wheel"
-    print("Installed Python Runtime applied the exact wheel from the preview Simple index.")
+    # The isolated wheel environment has no Core app. Use real Runtime claims and loader.
+    with patch.dict(
+        sys.modules,
+        {
+            "app.business.peer": SimpleNamespace(PeerManager=object),
+            "app.business.source.main": SimpleNamespace(SourceManager=object),
+            "app.schemas.peer": SimpleNamespace(CapabilityID=str),
+        },
+    ):
+        asyncio.run(check_intent(manager, store, selection, installed))
+    print("Python Runtime accepted the exact preview wheel and preserved lifecycle intent.")
 
 
 if __name__ == "__main__":
