@@ -21,6 +21,7 @@ from threading import Thread
 from unittest.mock import patch
 
 from packaging.requirements import Requirement
+from packaging.utils import canonicalize_name
 from wheel.wheelfile import WheelFile
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -357,36 +358,40 @@ def check_native_toolkit_cli(python: Path) -> None:
         site = fixture / "site"
         site.mkdir()
         (site / "index.html").write_text("<!doctype html><title>Native documentation</title>")
-        output = fixture / "candidate"
-        subprocess.run(
-            [
-                str(python),
-                "-I",
-                str(python.parent / "inkcre-ext"),
-                "docs",
-                "pack",
-                "--site",
-                str(site),
-                "--output",
-                str(output),
-                "--name",
-                "check/extension",
-                "--version",
-                "1.0.0",
-                "--distribution",
-                "python",
-                "--scope",
-                "global",
-                "--source-repository",
-                "https://example.invalid/check",
-                "--source-revision",
-                "exact",
-            ],
-            cwd=fixture,
-            check=True,
-        )
-        candidate = json.loads((output / "candidate.json").read_text())
-        assert candidate["distribution"] == "python" and candidate["scope"] == "global"
+        cli = [str(python), "-I", str(python.parent / "inkcre-ext"), "docs", "pack"]
+        args = [
+            "--site",
+            str(site),
+            "--name",
+            "check/extension",
+            "--version",
+            "1.0.0",
+            "--distribution",
+            "python",
+            "--scope",
+            "global",
+            "--source-repository",
+            "https://example.invalid/check",
+            "--source-revision",
+            "exact",
+        ]
+
+        def pack(label: str, *extra: str):
+            output = fixture / label
+            subprocess.run([*cli, *args, "--output", str(output), *extra], cwd=fixture, check=True)
+            with zipfile.ZipFile(output / "documentation.zip") as archive:
+                assert archive.read("index.html") == (site / "index.html").read_bytes()
+            return json.loads((output / "candidate.json").read_text())
+
+        first = pack("first")
+        assert first["distribution"] == "python" and first["scope"] == "global"
+        assert first["expected_etag"] is None
+        etag = '"' + "a" * 64 + '"'
+        snapshot = "b" * 32
+        revision = pack("revision", "--snapshot-id", snapshot, "--if-match", etag)
+        assert revision["expected_etag"] == etag
+        assert revision["metadata"]["snapshot_id"] == snapshot
+        assert first["metadata"]["snapshot_id"] != snapshot
     print("Installed Toolkit CLI persists native documentation identity.")
 
 
@@ -494,6 +499,16 @@ def check_coordinated_version_preparation() -> None:
     print("Coordinated version CLI admission and strict residual boundaries passed.")
 
 
+def wheel_requirements(wheel: Path) -> dict[str, Requirement]:
+    with zipfile.ZipFile(wheel) as archive:
+        (path,) = (n for n in archive.namelist() if n.endswith(".dist-info/METADATA"))
+        metadata = email.message_from_bytes(archive.read(path))
+    return {
+        canonicalize_name(req.name): req
+        for req in map(Requirement, metadata.get_all("Requires-Dist", []))
+    }
+
+
 def main() -> None:
     check_production_delivery_boundary()
     check_coordinated_version_preparation()
@@ -505,16 +520,11 @@ def main() -> None:
             / "dist"
             / f"{project['name'].replace('-', '_')}-{project['version']}-py3-none-any.whl"
         )
-    with zipfile.ZipFile(wheels[0]) as archive:
-        metadata_path = next(
-            name for name in archive.namelist() if name.endswith(".dist-info/METADATA")
-        )
-        metadata = email.message_from_bytes(archive.read(metadata_path))
-    requirement = next(
-        item
-        for value in metadata.get_all("Requires-Dist", [])
-        if (item := Requirement(value)).name == "inkcre-extension-toolkit"
+    toolkit_requirements = wheel_requirements(wheels[1])
+    assert "inkcre-extension-registry" not in toolkit_requirements, (
+        "Toolkit cannot depend on the Registry service"
     )
+    requirement = wheel_requirements(wheels[0])["inkcre-extension-toolkit"]
     # 0.2.1 lacks documentation admission, even if the workspace import succeeds.
     assert "0.2.1" not in requirement.specifier, (
         "Registry wheel admits Toolkit without documentation API"
