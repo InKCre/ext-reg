@@ -229,7 +229,7 @@ name = "inkcre-acceptance-preview"
 version = "1.2.3"
 
 [project.entry-points."inkcre.core.extensions"]
-example = "inkcre_acceptance_preview:Extension"
+catalog = "extensions.catalog:Extension"
 
 [tool.inkcre-extension]
 name = "check/catalog"
@@ -242,7 +242,21 @@ host-sdk-version = "^1.0.0"
         wheel_info = "inkcre_acceptance_preview-1.2.3.dist-info/"
         with WheelFile(wheel, "w") as package:
             package.writestr(
-                "inkcre_acceptance_preview.py", 'class Extension:\n    marker = "preview wheel"\n'
+                "extensions/catalog/__init__.py",
+                """from inkcre_extension_runtime_core_py import ExtensionBase
+
+
+class Extension(ExtensionBase, ext_id="catalog"):
+    marker = "preview wheel"
+
+    @classmethod
+    def on_start(cls, app):
+        cls._model().start()
+
+    @classmethod
+    async def on_close(cls):
+        cls._model().close()
+""",
             )
             package.writestr(
                 wheel_info + "METADATA",
@@ -254,7 +268,7 @@ host-sdk-version = "^1.0.0"
             )
             package.writestr(
                 wheel_info + "entry_points.txt",
-                "[inkcre.core.extensions]\nexample = inkcre_acceptance_preview:Extension\n",
+                "[inkcre.core.extensions]\ncatalog = extensions.catalog:Extension\n",
             )
             package.writestr(
                 wheel_info + "inkcre-extension.json",
@@ -269,8 +283,8 @@ host-sdk-version = "^1.0.0"
                             "project_version": "1.2.3",
                             "entry_point": {
                                 "group": "inkcre.core.extensions",
-                                "name": "example",
-                                "object": "inkcre_acceptance_preview:Extension",
+                                "name": "catalog",
+                                "object": "extensions.catalog:Extension",
                             },
                         },
                     }
