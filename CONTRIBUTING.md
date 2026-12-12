@@ -18,16 +18,9 @@ pnpm check
 本地、CI 与服务镜像都通过 `requirements-pdm.txt` 安装兼容的 PDM 及其依赖。
 运行 PDM 前应先执行这条安装命令，因为项目锁文件不会约束 PDM 自身的下载客户端。
 
-Shared InKCre product truth and cross-unit contracts are mounted read-only from
-`InKCre/docs`. Initialize the pinned reference after cloning:
+## 共享文档
 
-```bash
-git submodule update --init --recursive docs/_shared
-```
-
-Do not edit `docs/_shared/**` from this repository. The repo-root
-`.agents/skills/edit-svc-shared-docs` wrapper points coding Agents to the
-canonical Hub-first edit and isolated ref-bump workflow.
+用 `git submodule update --init docs/_shared` 读取固定版本。[共享维护规则](https://github.com/InKCre/docs/blob/main/00-meta/submodule-operations.md)
 
 `pnpm check` verifies generated contracts, formatting, lint, types,
 the Registry packages, and the real Pyodide Worker build. To update an executable
