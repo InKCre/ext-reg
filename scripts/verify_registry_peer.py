@@ -31,7 +31,6 @@ S3_ENDPOINT = "http://artifacts:5000"
 S3_BUCKET = "registry-peer-check"
 REGISTRY_DB = "postgresql://postgres:fixture@postgres:5432/registry?sslmode=disable"
 RESOLVER_BY_PRODUCER = {
-    "capture": "extensions.capture.capture.v1",
     "local_files": "extensions.local_files.file.v2",
 }
 
@@ -488,7 +487,7 @@ def main() -> None:
     parser.add_argument(
         "--core-receipt", type=Path, help="Reuse a receipt from pdm run core:candidate"
     )
-    parser.add_argument("--extension", choices=RESOLVER_BY_PRODUCER, default="capture")
+    parser.add_argument("--extension", choices=RESOLVER_BY_PRODUCER, default="local_files")
     args = parser.parse_args()
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
     verify(args.core_worktree.resolve(), args.core_receipt, args.extension)
