@@ -5,7 +5,8 @@ from __future__ import annotations
 import asyncio
 import logging
 import typing
-from dataclasses import dataclass
+from collections import defaultdict
+from dataclasses import dataclass, field
 
 from .base import ExtensionBase
 from .contracts import PythonReleaseDescriptor, ReleaseState
@@ -29,6 +30,16 @@ class RunningExtension:
     acquired: AcquiredDistribution
     extension_class: type[ExtensionBase]
     claim: typing.Any
+
+
+@dataclass
+class _Lifecycle:
+    lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+    revision: int = 0
+
+
+def _coordinate(selection: typing.Any) -> tuple[str | None, str, str | None]:
+    return selection.distribution, selection.version, getattr(selection, "source_repository", None)
 
 
 class ParticipationStore(typing.Protocol):
@@ -57,6 +68,7 @@ class ExtensionManager:
         self.registry_origin = registry_origin
         self.host_version = host_version
         self.running: dict[str, RunningExtension] = {}
+        self._lifecycles: defaultdict[str, _Lifecycle] = defaultdict(_Lifecycle)
         self.fastapi_app: typing.Any = None
 
     def list(self) -> tuple[typing.Any, ...]:
@@ -90,36 +102,70 @@ class ExtensionManager:
         return self.get(name)
 
     async def enable(self, name: str, peer: typing.Any = None) -> typing.Any:
+        return await self._activate(name, restore=False)
+
+    async def _activate(self, name: str, *, restore: bool) -> typing.Any:
         model = self.get(name)
         selection = self.store.get_participation(self.peer_id, name)
         if selection is None:
             raise ExtensionNotInstalledError(f"{name} is not selected for this Peer")
+        if restore and not selection.enabled:
+            return selection
         if selection.distribution is None:
             release = RegistryReleaseClient(self.registry_origin).get(name, selection.version)
             require_python_association(release, self.host_version)
-            selection = self.store.select_participation(
-                self.peer_id, name, "python", selection.version
-            )
-        if selection.distribution != "python":
+            if not restore:
+                selection = self.store.select_participation(
+                    self.peer_id, name, "python", selection.version
+                )
+        elif selection.distribution != "python":
             raise ExtensionCompatibilityError("Selected distribution cannot run in this Peer")
-        current = self.running.get(name)
-        if current is not None:
-            if current.acquired.record.version != selection.version:
+
+        lifecycle = self._lifecycles[name]
+        revision = lifecycle.revision
+        coordinate = _coordinate(selection)
+        was_enabled = selection.enabled
+        running = self.running.get(name)
+        if running is not None:
+            if running.acquired.record.version != selection.version:
                 raise ExtensionStateConflictError("A different Extension version is running")
-            return selection
-        acquired = await asyncio.to_thread(
-            AcquiredDistribution.discover, name, selection.version, self.host_version
-        )
-        if acquired is None:
-            raise ExtensionEnvironmentApplicationRequiredError(
-                "Applying this Python distribution requires a stopped Peer and a new process"
+            acquired = running.acquired
+        else:
+            acquired = await asyncio.to_thread(
+                AcquiredDistribution.discover, name, selection.version, self.host_version
             )
-        running = await self._start(model, None, acquired)
-        try:
-            return self.store.set_participation_enabled(self.peer_id, name, True)
-        except Exception:
+            if acquired is None:
+                raise ExtensionEnvironmentApplicationRequiredError(
+                    "Applying this Python distribution requires a stopped Peer and a new process"
+                )
+
+        async with lifecycle.lock:
+            current = self.store.get_participation(self.peer_id, name)
+            if (
+                lifecycle.revision != revision
+                or current is None
+                or _coordinate(current) != coordinate
+                or (was_enabled and not current.enabled)
+            ):
+                if restore:
+                    return current
+                raise ExtensionStateConflictError("Extension selection changed during discovery")
+            if not restore and not current.enabled:
+                current = self.store.set_participation_enabled(self.peer_id, name, True)
+            if name in self.running:
+                return current
+            running = await self._start(model, None, acquired)
+            try:
+                current = self.store.get_participation(self.peer_id, name)
+                if current is not None and current.enabled and _coordinate(current) == coordinate:
+                    return current
+            except Exception:
+                await self._force_stop(running)
+                raise
             await self._force_stop(running)
-            raise
+            if not restore:
+                raise ExtensionStateConflictError("Extension selection changed during startup")
+            return current
 
     async def _start(
         self,
@@ -175,16 +221,15 @@ class ExtensionManager:
         return running
 
     async def disable(self, name: str, peer: typing.Any = None) -> typing.Any:
-        running = self.running.get(name)
-        model = self.get(name)
-        if running is not None:
-            await self._stop(running)
-        try:
-            return self.store.set_participation_enabled(self.peer_id, name, False)
-        except Exception:
-            if running is not None:
-                await self._start(model, running.association, running.acquired)
-            raise
+        self.get(name)
+        selection = self.store.set_participation_enabled(self.peer_id, name, False)
+        lifecycle = self._lifecycles[name]
+        # Revoke a pending enable even if discovery began with enabled already false.
+        lifecycle.revision += 1
+        async with lifecycle.lock:
+            if running := self.running.get(name):
+                await self._stop(running)
+        return selection
 
     async def _stop(self, running: RunningExtension) -> None:
         await running.extension_class.on_close()
@@ -216,13 +261,24 @@ class ExtensionManager:
 
     async def startup(self, app: typing.Any, peer: typing.Any = None) -> None:
         self.fastapi_app = app
-        for selection in self.store.list_participations(self.peer_id):
-            if selection.enabled:
-                try:
-                    await self.enable(selection.name, peer)
-                except Exception:
-                    logger.exception("Extension %s failed to start", selection.name)
+        # A shutdown while discovering one wheel also revokes the rest of this batch.
+        pending = {
+            row.name: self._lifecycles[row.name].revision
+            for row in self.store.list_participations(self.peer_id)
+            if row.enabled
+        }
+        for name, revision in pending.items():
+            if self._lifecycles[name].revision != revision:
+                continue
+            try:
+                await self._activate(name, restore=True)
+            except Exception:
+                logger.exception("Extension %s failed to start", name)
 
     async def shutdown(self) -> None:
-        for running in tuple(self.running.values())[::-1]:
-            await self._force_stop(running)
+        for lifecycle in self._lifecycles.values():
+            lifecycle.revision += 1
+        for name in reversed(tuple(self.running)):
+            async with self._lifecycles[name].lock:
+                if running := self.running.get(name):
+                    await self._force_stop(running)
