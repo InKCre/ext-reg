@@ -73,7 +73,7 @@ jobs:
       - name: Verify Registry publication and Peer restart
         if: inputs.browser_revision == ''
         working-directory: registry
-        run: pdm run registry:verify-peer ../core --extension local_files
+        run: pdm run registry:verify-peer ../core
 
       - name: Checkout the exact Web Host and MF producer
         if: inputs.browser_revision != ''
