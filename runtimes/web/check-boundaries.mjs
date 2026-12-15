@@ -1,12 +1,15 @@
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
 import { once } from 'node:events'
+import { setImmediate } from 'node:timers/promises'
 import {
   configStore,
   PeerManager,
   PeerOutcomeUnknown,
   ExtensionModel,
   ExtensionParticipationModel,
+  DuplicateResolverRegistrationError,
+  Resolver,
 } from '@inkcre/core'
 import {
   EXTENSION_MANAGEMENT_CAPABILITY,
@@ -514,6 +517,75 @@ try {
     ExtensionParticipationModel.get = originalGet
     ExtensionParticipationModel.list = originalList
   }
+
+  // A delayed extension cannot hold up the other selections. If two extensions claim
+  // the same resolver, compensation for the loser must leave the owner registered.
+  const slow = 'inkcre/slow'
+  const fast = 'inkcre/fast'
+  const missing = 'inkcre/missing'
+  const slowRelease = deferred()
+  const missingRelease = new Error('Missing release')
+  class FastResolver extends Resolver {
+    static type = 'extensions.boundary_check.shared.v1'
+    static previewRenderer = {}
+    static solvedContentRenderer = {}
+  }
+  class SlowResolver extends FastResolver {}
+  const resolverModules = new Map(
+    [
+      [fast, FastResolver],
+      [slow, SlowResolver],
+    ].map(([name, resolver]) => [
+      webExtensionRemoteName(name, selection.version),
+      {
+        initialize() {
+          Resolver.register(resolver.type, resolver)
+        },
+        dispose() {
+          Resolver.unregister(resolver.type, resolver)
+        },
+      },
+    ]),
+  )
+  ExtensionParticipationModel.get = async (_peerId, name) => ({ ...selection, name })
+  ExtensionParticipationModel.list = async () =>
+    [slow, fast, missing].map((name) => ({ ...selection, name }))
+  const parallelRuntime = new ExtensionManager({
+    peerId: current,
+    releases: {
+      async get(name) {
+        if (name === missing) throw missingRelease
+        if (name === slow) await slowRelease.promise
+        return { ...exact, name }
+      },
+    },
+    moduleFederation: {
+      registerRemotes() {},
+      async loadRemote(name) {
+        return resolverModules.get(name)
+      },
+    },
+  })
+  const restore = parallelRuntime.startup(current)
+  void restore.catch(() => {})
+  try {
+    // The in-memory fixtures settle in this turn except for the explicitly held release.
+    await setImmediate()
+    assert.equal(parallelRuntime.isRunning(fast), true, 'the fast extension is already running')
+    assert.equal(parallelRuntime.getRuntimeError(missing), missingRelease)
+    slowRelease.resolve()
+    await assert.rejects(restore, /Web Extension startup failed\..*boundary_check.*Missing release/)
+    assert.ok(parallelRuntime.getRuntimeError(slow) instanceof DuplicateResolverRegistrationError)
+    assert.equal(parallelRuntime.isRunning(slow), false)
+    assert.equal(Resolver.getClass(FastResolver.type), FastResolver)
+  } finally {
+    slowRelease.resolve()
+    await restore.catch(() => {})
+    await parallelRuntime.shutdown()
+    ExtensionParticipationModel.get = originalGet
+    ExtensionParticipationModel.list = originalList
+  }
+
   assert.deepEqual(
     (await listAdvertisedExtensionManagementPeers()).map(({ id }) => id),
     [target, current],
