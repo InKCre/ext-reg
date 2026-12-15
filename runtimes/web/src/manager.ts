@@ -260,18 +260,20 @@ export class ExtensionManager<T extends WebExtensionModule = WebExtensionModule>
   }
 
   async #restoreAll(peerId: string): Promise<void> {
-    const failures: Error[] = []
     const rows = await ExtensionParticipationModel.list(peerId)
-    const names = new Set([...rows.map((row) => row.name), ...this.#running.keys()])
-    for (const name of names) {
-      try {
-        await this.#ordered(this.#operations, name, () => this.#restore(name, peerId))
-      } catch (error) {
-        const failure = asError(error)
-        this.#errors.set(name, failure)
-        failures.push(failure)
-      }
-    }
+    const names = [...new Set([...rows.map((row) => row.name), ...this.#running.keys()])]
+    const results = await Promise.all(
+      names.map(async (name) => {
+        try {
+          await this.#ordered(this.#operations, name, () => this.#restore(name, peerId))
+        } catch (error) {
+          const failure = asError(error)
+          this.#errors.set(name, failure)
+          return failure
+        }
+      }),
+    )
+    const failures = results.filter((failure) => failure !== undefined)
     if (failures.length) throw combinedError('Web Extension startup failed.', failures)
   }
 
@@ -354,9 +356,12 @@ export class ExtensionManager<T extends WebExtensionModule = WebExtensionModule>
       await this.#stop(name)
     }
     if (this.#closing || !selected?.enabled) return selected
-    selected = await this.#resolveLegacy(selected)
-    let current = await ExtensionParticipationModel.get(peerId, name)
-    if (!this.#matches(current, selected)) return current
+    const needsMigration = selected.distribution !== 'module_federation'
+    if (needsMigration) selected = await this.#resolveLegacy(selected)
+    if (running || needsMigration) {
+      const current = await ExtensionParticipationModel.get(peerId, name)
+      if (!this.#matches(current, selected)) return current
+    }
     const source = selectedSource(selected)
     const release = await this.#releases.get(name, selected.version, false, source)
     this.#warnIfYanked(release)
@@ -367,6 +372,7 @@ export class ExtensionManager<T extends WebExtensionModule = WebExtensionModule>
       release.module_federation,
       source,
     )
+    let current: ExtensionParticipationModel | null
     try {
       current = await ExtensionParticipationModel.get(peerId, name)
       if (!this.#matches(current, selected)) {
