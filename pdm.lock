@@ -617,7 +617,7 @@ files = [
 
 [[package]]
 name = "inkcre-extension-runtime-core-py"
-version = "0.2.0"
+version = "0.2.1"
 requires_python = ">=3.12,<3.14"
 editable = true
 path = "./runtimes/core-py"
@@ -635,7 +635,7 @@ dependencies = [
 
 [[package]]
 name = "inkcre-extension-toolkit"
-version = "0.5.0"
+version = "0.5.1"
 requires_python = ">=3.12,<3.14"
 editable = true
 path = "./toolkit"
