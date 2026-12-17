@@ -58,15 +58,17 @@ pdm run python -m inkcre_extension_registry
 
 `pnpm check:static` 检查源码、样式和生成契约，可以在准备数据库前运行。完整门禁和包发布 CI 复用此入口。绑定校验在临时目录运行生成器，`pnpm contracts:generate` 用于有意更新契约时写回工作树。
 
-完整检查需要全新的、一次性的 PostgreSQL 实例：
+本地完整检查需要 PostgreSQL 服务器工具。把 `postgres` 及同一安装目录里的 `initdb` 加入 `PATH`。例如在 macOS 上安装 `brew install postgresql@17` 后，将 `$(brew --prefix postgresql@17)/bin` 加入 `PATH`。
 
 ```bash
-REGISTRY_TEST_DATABASE_URL=postgres://registry:registry-check@localhost:5432/registry_check pnpm check
+pnpm check
 ```
 
-CI 创建 PostgreSQL 17 service。本地每次运行都使用新的独立 PostgreSQL 实例或 Neon 测试分支，数据库编码使用 UTF-8。授权迁移会创建实例级角色，因此共享实例里的空数据库也无法隔离这些检查。验收先只读检查公开 schema 和 `registry_app` 角色，然后用含历史发行和文档数据的夹具回放升级。事务、并发上传冲突、Simple 索引、目录回跳、文档生命周期和 HTTP 缓存行为经过真实 ORM、PostgreSQL 和本地 Moto S3。迁移使用 owner，业务验收使用 `registry_app`，并验证创建表、修改业务表、写迁移记录和创建角色均被拒绝。运行后会保留迁移和角色，供 CI 随后的服务镜像验收使用。再次运行须重建实例。
+每次验收初始化独立的 UTF-8 实例，仅监听 loopback 上的临时端口，进程退出时停止 PostgreSQL 并清理数据目录。`pnpm registry:check` 单独运行同一验收。
 
-`pnpm registry:check` 单独执行上述验收，仍需要同一个测试变量。CI 另外拒绝修改或删除已在 base 中存在的迁移，并构建完整服务镜像。测试数据不会写入共享预览。
+显式设置 `REGISTRY_TEST_DATABASE_URL` 时，使用调用方提供的全新、一次性 UTF-8 实例。授权迁移会创建实例级角色，因此共享实例里的空库也无法隔离这些检查。验收先只读检查公开 schema 和 `registry_app` 角色，随后运行迁移并保留迁移状态及角色。调用方负责实例回收，每次重跑须使用新实例。CI 以此方式使用 PostgreSQL 17 service，后续的 CPython 镜像检查复用迁移结果。
+
+验收用含历史发行和文档数据的夹具回放升级。事务、并发上传冲突、Simple 索引、目录回跳、文档生命周期和 HTTP 缓存经过真实 ORM、PostgreSQL 和本地 Moto S3。迁移使用 owner，业务验收使用 `registry_app`，并验证创建表、修改业务表、写迁移记录和创建角色均被拒绝。
 
 Registry 通过不可变 Git commit 安装 `InKCre/ui` 的 `@inkcre/ui-web` 公共 Sass 包。修改 `web/registry.scss` 后运行 `pnpm web:build`；生成 CSS 提交到源码，并由 `pnpm web:check` 比对。模板、CSS 和 JavaScript 都随 Python wheel 打包。视觉验收覆盖空态、详情版本选择、Publisher、键盘操作、窄屏和明暗主题。
 
