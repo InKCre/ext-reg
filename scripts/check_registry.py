@@ -1,7 +1,7 @@
 """Exercise Registry migrations and HTTP behavior on a disposable PostgreSQL database.
 
-REGISTRY_TEST_DATABASE_URL must identify an empty disposable database. S3 is a
-local Moto server; no Cloudflare credentials or deployed resources are used.
+Use a temporary local instance unless REGISTRY_TEST_DATABASE_URL selects an
+empty disposable instance. S3 uses a local Moto server.
 """
 
 from __future__ import annotations
@@ -14,6 +14,7 @@ import json
 import logging
 import os
 import secrets
+import signal
 import zipfile
 from datetime import UTC, datetime
 from unittest.mock import patch
@@ -23,6 +24,7 @@ import httpx
 import psycopg
 from check_documentation import check_documentation
 from moto.server import ThreadedMotoServer
+from registry_check_database import check_database_url
 from registry_database import configure_runtime_login
 from tortoise import Tortoise
 from tortoise.backends.base.executor import EXECUTOR_CACHE
@@ -554,12 +556,7 @@ async def check_native_upgrade(executor: MigrationExecutor) -> None:
     )
 
 
-async def main() -> None:
-    owner_url = os.environ.get("REGISTRY_TEST_DATABASE_URL")
-    if not owner_url:
-        raise SystemExit(
-            "Set REGISTRY_TEST_DATABASE_URL to a fresh disposable PostgreSQL instance."
-        )
+async def main(owner_url: str) -> None:
     await asyncio.to_thread(require_fresh_database, owner_url)
     config = database_config(owner_url)
     async with TortoiseContext() as context:
@@ -627,5 +624,11 @@ async def main() -> None:
     print("Registry PostgreSQL migrations, transactions, HTTP and S3 checks passed.")
 
 
+def exit_on_termination(signum, _frame) -> None:
+    raise SystemExit(128 + signum)
+
+
 if __name__ == "__main__":
-    asyncio.run(main())
+    signal.signal(signal.SIGTERM, exit_on_termination)
+    with check_database_url() as owner_url:
+        asyncio.run(main(owner_url))

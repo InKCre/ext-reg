@@ -17,7 +17,7 @@ pnpm install --frozen-lockfile
 
 用 `git submodule update --init docs/_shared` 读取固定版本。[共享维护规则](https://github.com/InKCre/docs/blob/main/00-meta/submodule-operations.md)
 
-`pnpm check` 的检查与构建清单由 [`package.json`](package.json)定义。可先运行 `pnpm check:static`。全量检查要先配置全新的、一次性的 PostgreSQL 实例，详见[隔离验收数据库](docs/40-deployment/local-development.md#验证)。CI 另行检查已入主线的迁移未被改写，并启动构建好的 CPython 容器验证 HTTP，见 [Registry checks](.github/workflows/ci.yml)。
+`pnpm check` 的检查与构建清单由 [`package.json`](package.json)定义。可先运行 `pnpm check:static`。本地全量检查自动创建并回收临时 PostgreSQL 实例，安装要求见[隔离验收数据库](docs/40-deployment/local-development.md#验证)。CI 另行检查已入主线的迁移未被改写，并启动构建好的 CPython 容器验证 HTTP，见 [Registry checks](.github/workflows/ci.yml)。
 
 要更新可执行契约，先修改源模型或路由，再重新生成并核对。
 
