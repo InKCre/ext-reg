@@ -157,12 +157,12 @@ class ExtensionManager:
                 current = self.store.set_participation_enabled(self.peer_id, name, True)
             if name in self.running:
                 return current
-            running = await self._start(model, None, acquired)
+            running = await self._start(model, acquired)
             try:
                 current = self.store.get_participation(self.peer_id, name)
                 if current is not None and current.enabled and _coordinate(current) == coordinate:
                     return current
-            except Exception:
+            except BaseException:
                 await self._force_stop(running)
                 raise
             await self._force_stop(running)
@@ -173,7 +173,6 @@ class ExtensionManager:
     async def _start(
         self,
         model: typing.Any,
-        association: PythonReleaseDescriptor | None,
         acquired: AcquiredDistribution,
     ) -> RunningExtension:
         from .publication import ExtensionRuntimeClaim, ExtensionRuntimeClaimConflictError
@@ -189,37 +188,19 @@ class ExtensionManager:
             claim = ExtensionRuntimeClaim.acquire(runtime_id)
         except ExtensionRuntimeClaimConflictError as error:
             raise ExtensionStateConflictError(str(error)) from error
-        extension_class: type[ExtensionBase] | None = None
         try:
             extension_class = modules.load(ExtensionBase)
+        except BaseException:
+            claim.release()
+            raise
+        running = RunningExtension(model, None, acquired, extension_class, claim)
+        try:
             extension_class.bind(model)
             extension_class.on_start(self.fastapi_app)
             modules.assert_origins()
-        except Exception:
-            if extension_class is not None:
-                try:
-                    await extension_class.on_close()
-                except Exception:
-                    logger.exception(
-                        "Extension %s on_close failed after startup failure", model.name
-                    )
-                cleanup = (
-                    ("unpublish", extension_class.unpublish),
-                    ("unbind", extension_class.unbind),
-                    ("runtime release", extension_class.release_runtime),
-                )
-                for operation, action in cleanup:
-                    try:
-                        action()
-                    except Exception:
-                        logger.exception(
-                            "Extension %s %s failed after startup failure",
-                            model.name,
-                            operation,
-                        )
-            claim.release()
+        except BaseException:
+            await self._force_stop(running)
             raise
-        running = RunningExtension(model, association, acquired, extension_class, claim)
         self.running[model.name] = running
         return running
 
@@ -231,34 +212,34 @@ class ExtensionManager:
         lifecycle.revision += 1
         async with lifecycle.lock:
             if running := self.running.get(name):
-                await self._stop(running)
+                # A failed disable leaves the current instance available for retry.
+                await running.extension_class.on_close()
+                self._release(running, force=False)
         return selection
-
-    async def _stop(self, running: RunningExtension) -> None:
-        await running.extension_class.on_close()
-        running.extension_class.unpublish()
-        running.extension_class.unbind()
-        running.extension_class.release_runtime()
-        running.claim.release()
-        self.running.pop(running.model.name, None)
 
     async def _force_stop(self, running: RunningExtension) -> None:
         try:
             await running.extension_class.on_close()
         except Exception:
             logger.exception("Extension %s on_close failed during cleanup", running.model.name)
-        cleanup = (
-            ("unpublish", running.extension_class.unpublish),
-            ("unbind", running.extension_class.unbind),
-            ("runtime release", running.extension_class.release_runtime),
-            ("claim release", running.claim.release),
-        )
-        for operation, action in cleanup:
+        finally:
+            self._release(running, force=True)
+
+    def _release(self, running: RunningExtension, *, force: bool) -> None:
+        extension = running.extension_class
+        for release in (
+            extension.unpublish,
+            extension.unbind,
+            extension.release_runtime,
+            running.claim.release,
+        ):
             try:
-                action()
+                release()
             except Exception:
+                if not force:
+                    raise
                 logger.exception(
-                    "Extension %s %s failed during cleanup", running.model.name, operation
+                    "Extension %s %s failed during cleanup", running.model.name, release.__name__
                 )
         self.running.pop(running.model.name, None)
 

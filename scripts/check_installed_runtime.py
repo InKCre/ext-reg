@@ -107,6 +107,10 @@ async def check_intent(manager, store, selection, installed):
     with check.assertRaisesRegex(RuntimeError, "cannot start"):
         await manager.enable(name)
     assert selection.enabled and name not in manager.running
+    model.start.side_effect = asyncio.CancelledError
+    with check.assertRaises(asyncio.CancelledError):
+        await manager.enable(name)
+    assert selection.enabled and name not in manager.running
 
     model.start.side_effect = None
     await manager.startup(None)
@@ -123,7 +127,8 @@ async def check_intent(manager, store, selection, installed):
         await manager.disable(name)
     assert not selection.enabled and name in manager.running
     model.close.side_effect = None
-    await manager.disable(name)
+    disabled = await manager.disable(name)
+    assert disabled is selection
     assert name not in manager.running
 
     loop = asyncio.get_running_loop()
@@ -173,6 +178,13 @@ async def check_intent(manager, store, selection, installed):
     active.claim.release()
     with check.assertRaises(ExtensionRuntimeClaimConflictError):
         ExtensionRuntimeClaim.acquire(active.claim.extension_id)
+    model.close.side_effect = asyncio.CancelledError
+    with check.assertRaises(asyncio.CancelledError):
+        await manager.shutdown()
+    assert selection.enabled and name not in manager.running
+    model.close.side_effect = None
+    await manager.startup(None)
+    assert name in manager.running
     await manager.shutdown()
     assert selection.enabled and name not in manager.running
 
