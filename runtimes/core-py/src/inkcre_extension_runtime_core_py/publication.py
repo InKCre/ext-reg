@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import threading
 import typing
-from collections.abc import Callable, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass
 
 import fastapi
@@ -43,61 +43,30 @@ class ExtensionRuntimeClaimConflictError(RuntimeError):
     """Raised when another manager already owns an Extension runtime ID."""
 
 
+@dataclass(frozen=True, eq=False)
 class ExtensionRuntimeClaim:
     """An atomic, process-local claim for one canonical Extension runtime ID."""
 
+    extension_id: str
     _lock = threading.Lock()
-    _owners: typing.ClassVar[dict[str, object]] = {}
-
-    def __init__(self, extension_id: str, token: object) -> None:
-        self.extension_id = extension_id
-        self._token = token
-        self._released = False
+    _owners: typing.ClassVar[dict[str, ExtensionRuntimeClaim]] = {}
 
     @classmethod
     def acquire(cls, extension_id: str) -> ExtensionRuntimeClaim:
-        token = object()
         with cls._lock:
             if extension_id in cls._owners:
                 raise ExtensionRuntimeClaimConflictError(
                     f"Extension runtime {extension_id} already owns the canonical module"
                 )
-            cls._owners[extension_id] = token
-        return cls(extension_id, token)
+            claim = cls(extension_id)
+            cls._owners[extension_id] = claim
+            return claim
 
     def release(self) -> None:
-        """Release this exact claim; repeated cleanup is intentionally harmless."""
-        if self._released:
-            return
+        """A stale handle cannot withdraw a later owner's claim."""
         with self._lock:
-            if self._owners.get(self.extension_id) is self._token:
-                self._owners.pop(self.extension_id)
-            self._released = True
-
-
-@dataclass(frozen=True)
-class ExtensionRuntimeRecord:
-    """The narrow deployment state an Extension class needs at runtime."""
-
-    extension_id: str
-    config: dict[str, typing.Any]
-    read_config: Callable[[], dict[str, typing.Any]]
-    persist_config: Callable[[dict[str, typing.Any]], None]
-    read_state: Callable[[], dict[str, typing.Any]]
-    mutate_state: Callable[
-        [Callable[[dict[str, typing.Any]], dict[str, typing.Any]]],
-        dict[str, typing.Any],
-    ]
-    mutate_config_and_state: Callable[
-        [
-            Callable[
-                [dict[str, typing.Any], dict[str, typing.Any]],
-                tuple[dict[str, typing.Any], dict[str, typing.Any]],
-            ]
-        ],
-        tuple[dict[str, typing.Any], dict[str, typing.Any]],
-    ]
-    persist_config_schema: Callable[[dict[str, typing.Any]], None]
+            if self._owners.get(self.extension_id) is self:
+                del self._owners[self.extension_id]
 
 
 @dataclass

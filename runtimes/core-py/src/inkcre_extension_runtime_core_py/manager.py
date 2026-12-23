@@ -20,6 +20,9 @@ from .errors import (
 from .modules import DistributionModules
 from .release import RegistryReleaseClient, require_python_association, validate_coordinate
 
+if typing.TYPE_CHECKING:
+    from .publication import ExtensionRuntimeClaim
+
 logger = logging.getLogger(__name__)
 
 
@@ -29,7 +32,7 @@ class RunningExtension:
     association: PythonReleaseDescriptor | None
     acquired: AcquiredDistribution
     extension_class: type[ExtensionBase]
-    claim: typing.Any
+    claim: ExtensionRuntimeClaim
 
 
 @dataclass

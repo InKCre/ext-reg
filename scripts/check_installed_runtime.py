@@ -84,6 +84,11 @@ def check_publication(peers):
 
 
 async def check_intent(manager, store, selection, installed):
+    from inkcre_extension_runtime_core_py.publication import (
+        ExtensionRuntimeClaim,
+        ExtensionRuntimeClaimConflictError,
+    )
+
     name = selection.name
     model = manager.get(name)
     model.start, model.close = Mock(), Mock()
@@ -164,6 +169,10 @@ async def check_intent(manager, store, selection, installed):
     model.start.side_effect = None
 
     await manager.enable(name)
+    # Late cleanup from the first instance must leave its successor in control.
+    active.claim.release()
+    with check.assertRaises(ExtensionRuntimeClaimConflictError):
+        ExtensionRuntimeClaim.acquire(active.claim.extension_id)
     await manager.shutdown()
     assert selection.enabled and name not in manager.running
 
