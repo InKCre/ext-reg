@@ -1,8 +1,6 @@
 """Public Extension-facing and Core Host-facing Runtime API."""
 
-import typing
-
-from .base import EmptyConfig, EmptyState, ExtensionBase
+from .base import EmptyConfig, EmptyState, ExtensionBase, PublicHTTPRoute
 from .errors import (
     ExtensionAcquisitionError,
     ExtensionCompatibilityError,
@@ -15,9 +13,6 @@ from .errors import (
     ExtensionStateConflictError,
 )
 from .manager import ExtensionManager, ParticipationStore, RunningExtension
-
-if typing.TYPE_CHECKING:
-    from .publication import PublicHTTPRoute
 
 __all__ = [
     "EmptyConfig",
@@ -37,11 +32,3 @@ __all__ = [
     "PublicHTTPRoute",
     "RunningExtension",
 ]
-
-
-def __getattr__(name: str):
-    if name == "PublicHTTPRoute":
-        from .publication import PublicHTTPRoute
-
-        return PublicHTTPRoute
-    raise AttributeError(name)

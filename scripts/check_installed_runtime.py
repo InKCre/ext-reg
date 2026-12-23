@@ -19,6 +19,7 @@ from inkcre_extension_runtime_core_py import (
     ExtensionManager,
     ExtensionRegistryError,
     ExtensionStateConflictError,
+    PublicHTTPRoute,
 )
 from inkcre_extension_runtime_core_py.distribution import (
     AcquiredDistribution,
@@ -38,6 +39,10 @@ def check_publication(peers):
     class Probe(ExtensionBase, ext_id="probe"):
         api_dependencies = staticmethod(list)
         peer_inbounds = staticmethod(declarations)
+
+        @classmethod
+        def public_http_routes(cls):
+            return (PublicHTTPRoute("GET", "/ping"),)
 
         @staticmethod
         def _register_apis(router):
@@ -66,6 +71,15 @@ def check_publication(peers):
         "/probe/ping",
     ]
     Probe.release_runtime()
+    # A stale legacy declaration must still roll back the entire publication.
+    peers.unregister_inbound.reset_mock()
+    with (
+        patch.object(Probe, "public_http_routes", return_value=(PublicHTTPRoute("POST", "/ping"),)),
+        TestCase().assertRaisesRegex(ValueError, "POST.*probe/ping"),
+    ):
+        Probe.on_start(app)
+    assert app.routes == initial and not Probe.runtime_active()
+    assert peers.unregister_inbound.call_count == 2
     Probe.unbind()
 
 

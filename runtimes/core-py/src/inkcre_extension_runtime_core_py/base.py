@@ -5,6 +5,7 @@ from __future__ import annotations
 import typing
 from collections.abc import Iterable, Iterator, Sequence
 from contextlib import contextmanager
+from dataclasses import dataclass
 from itertools import chain
 
 import pydantic
@@ -14,6 +15,7 @@ from .errors import ExtensionLifecycleError, translate_host_model_error
 if typing.TYPE_CHECKING:
     from app.business.peer.contracts import PeerInbound
     from app.schemas.peer import CapabilityID
+    from fastapi import params
     from starlette.routing import BaseRoute
 
     from .publication import ExtensionPublication
@@ -23,6 +25,26 @@ class EmptyConfig(pydantic.BaseModel): ...
 
 
 class EmptyState(pydantic.BaseModel): ...
+
+
+@dataclass(frozen=True)
+class PublicHTTPRoute:
+    """Legacy exact-route declaration. Router dependencies determine authentication."""
+
+    method: typing.Literal["GET", "POST"]
+    path: str
+
+    def __post_init__(self) -> None:
+        if (
+            not self.path.startswith("/")
+            or self.path == "/"
+            or "{" in self.path
+            or "}" in self.path
+            or "*" in self.path
+            or "?" in self.path
+            or "#" in self.path
+        ):
+            raise ValueError("Public Extension route must be an exact relative path")
 
 
 class ExtensionBase[ConfigT: pydantic.BaseModel, StateT: pydantic.BaseModel]:
@@ -232,10 +254,7 @@ class ExtensionBase[ConfigT: pydantic.BaseModel, StateT: pydantic.BaseModel]:
         import fastapi
         from app.business.peer import PeerManager
 
-        from .publication import (
-            ExtensionPublication,
-            PublicHTTPRouteClaim,
-        )
+        from .publication import ExtensionPublication, PublicHTTPRouteClaim
 
         if cls.runtime_active() or cls.__dict__.get("__runtime_starting__", False):
             raise ExtensionLifecycleError(
@@ -256,9 +275,8 @@ class ExtensionBase[ConfigT: pydantic.BaseModel, StateT: pydantic.BaseModel]:
             for inbound in chain(cls.peer_inbounds(), cls.route_inbounds(publication.routes)):
                 if PeerManager.register_inbound(inbound):
                     publication.peer_inbounds += (inbound.capability,)
-            publication.public_http_claim = PublicHTTPRouteClaim.acquire(
-                cls.__extid__, cls.public_http_routes(), publication.routes
-            )
+            if declarations := cls.public_http_routes():
+                PublicHTTPRouteClaim.validate(cls.__extid__, declarations, publication.routes)
             yield publication
         except BaseException:
             # Cancellation during Host persistence must revoke already-published effects.
@@ -270,7 +288,8 @@ class ExtensionBase[ConfigT: pydantic.BaseModel, StateT: pydantic.BaseModel]:
             del cls.__runtime_starting__
 
     @classmethod
-    def api_dependencies(cls) -> list[typing.Any]:
+    def api_dependencies(cls) -> list[params.Depends]:
+        """Protect the router by default. Mixed-auth Extensions set dependencies per route."""
         from app.middleware import require_peer_jwt
         from fastapi import Depends
 
@@ -287,7 +306,8 @@ class ExtensionBase[ConfigT: pydantic.BaseModel, StateT: pydantic.BaseModel]:
         return ()
 
     @classmethod
-    def public_http_routes(cls) -> tuple[typing.Any, ...]:
+    def public_http_routes(cls) -> tuple[PublicHTTPRoute, ...]:
+        """Legacy route assertions only. Use api_dependencies for access control."""
         return ()
 
     @classmethod
