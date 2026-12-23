@@ -3,14 +3,19 @@
 from __future__ import annotations
 
 import typing
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator, Sequence
 from contextlib import contextmanager
+from itertools import chain
 
 import pydantic
 
 from .errors import ExtensionLifecycleError, translate_host_model_error
 
 if typing.TYPE_CHECKING:
+    from app.business.peer.contracts import PeerInbound
+    from app.schemas.peer import CapabilityID
+    from starlette.routing import BaseRoute
+
     from .publication import ExtensionPublication
 
 
@@ -248,8 +253,7 @@ class ExtensionBase[ConfigT: pydantic.BaseModel, StateT: pydantic.BaseModel]:
             publication.routes = tuple(app.router.routes[route_start:])
             cls._init_sources()
             cls._init_resolvers()
-            inbounds = cls.peer_inbounds()
-            for inbound in inbounds:
+            for inbound in chain(cls.peer_inbounds(), cls.route_inbounds(publication.routes)):
                 if PeerManager.register_inbound(inbound):
                     publication.peer_inbounds += (inbound.capability,)
             publication.public_http_claim = PublicHTTPRouteClaim.acquire(
@@ -273,7 +277,13 @@ class ExtensionBase[ConfigT: pydantic.BaseModel, StateT: pydantic.BaseModel]:
         return [Depends(require_peer_jwt)]
 
     @classmethod
-    def peer_inbounds(cls) -> tuple[typing.Any, ...]:
+    def peer_inbounds(cls) -> tuple[PeerInbound, ...]:
+        """Explicit inbounds from legacy Extensions and non-HTTP protocols."""
+        return ()
+
+    @staticmethod
+    def route_inbounds(routes: Sequence[BaseRoute]) -> Iterable[PeerInbound]:
+        """Host hook for capabilities found on this publication's mounted routes."""
         return ()
 
     @classmethod
@@ -295,13 +305,23 @@ class ExtensionBase[ConfigT: pydantic.BaseModel, StateT: pydantic.BaseModel]:
         cls._init_resolvers()
 
     @classmethod
-    def runtime_active(cls) -> bool:
+    def _active_publication(cls) -> ExtensionPublication | None:
         publication = cls.__dict__.get("__runtime_publication__")
-        return publication is not None and publication.active
+        return publication if publication is not None and publication.active else None
+
+    @classmethod
+    def runtime_active(cls) -> bool:
+        return cls._active_publication() is not None
+
+    @classmethod
+    def published_peer_capabilities(cls) -> tuple[CapabilityID, ...]:
+        """Only capabilities this runtime owns and will withdraw on stop."""
+        publication = cls._active_publication()
+        return publication.peer_inbounds if publication else ()
 
     @classmethod
     def unpublish(cls) -> None:
-        publication = cls.__dict__.get("__runtime_publication__")
+        publication = cls._active_publication()
         if publication is not None:
             publication.withdraw()
 

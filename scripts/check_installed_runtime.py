@@ -11,7 +11,10 @@ from unittest import TestCase
 from unittest.mock import Mock, patch
 from urllib.request import urlopen
 
+from fastapi import FastAPI
+from fastapi.routing import iter_route_contexts
 from inkcre_extension_runtime_core_py import (
+    ExtensionBase,
     ExtensionEnvironmentApplicationRequiredError,
     ExtensionManager,
     ExtensionRegistryError,
@@ -25,6 +28,45 @@ from inkcre_extension_runtime_core_py.release import (
     RegistryReleaseClient,
     require_python_association,
 )
+
+
+def check_publication(peers):
+    legacy = SimpleNamespace(capability="legacy")
+    shared = SimpleNamespace(capability="shared")
+    declarations = Mock(return_value=(legacy, shared))
+
+    class Probe(ExtensionBase, ext_id="probe"):
+        api_dependencies = staticmethod(list)
+        peer_inbounds = staticmethod(declarations)
+
+        @staticmethod
+        def _register_apis(router):
+            @router.get("/ping")
+            def ping():
+                return "pong"
+
+        @staticmethod
+        def route_inbounds(routes):
+            for route in iter_route_contexts(routes):
+                yield SimpleNamespace(capability=route.path)
+
+    peers.register_inbound.side_effect = lambda inbound: inbound is not shared
+    app = FastAPI()
+    initial = list(app.routes)
+    model = Mock()
+    model.name = "check/probe"
+    Probe.bind(model)
+    Probe.on_start(app)
+    assert Probe.published_peer_capabilities() == ("legacy", "/probe/ping")
+    Probe.unpublish()
+    assert not Probe.published_peer_capabilities() and app.routes == initial
+    declarations.assert_called_once_with()
+    assert [call.args[0] for call in peers.unregister_inbound.call_args_list] == [
+        "legacy",
+        "/probe/ping",
+    ]
+    Probe.release_runtime()
+    Probe.unbind()
 
 
 async def check_intent(manager, store, selection, installed):
@@ -162,14 +204,16 @@ def main(origin: str) -> None:
         installed = consumer.apply(wheel, release, association, host)
         assert installed.entry_point.load().marker == "preview wheel"
     # The isolated wheel environment has no Core app. Use real Runtime claims and loader.
+    peers = Mock()
     with patch.dict(
         sys.modules,
         {
-            "app.business.peer": SimpleNamespace(PeerManager=object),
-            "app.business.source.main": SimpleNamespace(SourceManager=object),
+            "app.business.peer": SimpleNamespace(PeerManager=peers),
+            "app.business.source.main": SimpleNamespace(SourceManager=Mock()),
             "app.schemas.peer": SimpleNamespace(CapabilityID=str),
         },
     ):
+        check_publication(peers)
         asyncio.run(check_intent(manager, store, selection, installed))
     print("Python Runtime accepted the exact preview wheel and preserved lifecycle intent.")
 
