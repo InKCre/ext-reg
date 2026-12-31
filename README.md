@@ -1,8 +1,13 @@
-# InKCre Extension Registry
+# InKCre Extension Developer Toolkit
 
-官方公开 Registry 已停用。发现、安装和发布新扩展从发布者的仓库开始，见 [Extension 分发契约](https://github.com/InKCre/docs/blob/main/20-product-tdd/extension-release-and-installation.md#从发布者仓库发现和安装)。
+Build extensions for the [InKCre personal knowledge base](https://github.com/InKCre).
+This repository contains the [developer toolkit](toolkit/README.md), [Python](runtimes/core-py) and [web](runtimes/web) runtimes, and the legacy Extension Registry.
 
-本仓保留 [Extension Developer Toolkit](toolkit/README.md)、宿主 Runtime 和旧 Registry 实现。旧 Python 与 Module Federation 发行接口见[发行及历史兼容](docs/30-unit-tdd/registry-control-plane.md)和 [OpenAPI](contracts/openapi.json)。
+## 接入一个新来源
+
+例如，你想让阅读器里的批注也能被其他应用和助手使用。可以先看 [Python 采集扩展](https://github.com/InKCre/impl-py/tree/main/extensions)怎样取得资料，再看 [Web 扩展](https://github.com/InKCre/impl-ts/tree/main/extensions)怎样向用户展示。已有资料也可以直接成为新应用的输入。
+
+官方公开 Registry 已停用。安装扩展前，请核对[发布者与分发](https://github.com/InKCre/docs/blob/main/20-product-tdd/extension-release-and-installation.md#发布者与分发)，从可信发布者处取得制品。使用旧版工具前请核对目标和版本，历史接口见[发行及兼容说明](docs/30-unit-tdd/registry-control-plane.md)和 [OpenAPI](contracts/openapi.json)。
 
 ## 开发与运维
 
