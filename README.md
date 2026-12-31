@@ -1,27 +1,19 @@
-# ![InKCre Extension Developer Toolkit](.github/banner.svg)
+# InKCre extension tools
 
-**English** · [简体中文](README.zh-CN.md)　 [![GitHub Actions](https://github.com/InKCre/ext-reg/actions/workflows/ci.yml/badge.svg)](https://github.com/InKCre/ext-reg/actions/workflows/ci.yml)
+**English** · [简体中文](README.zh-CN.md)
 
-**Build an extension for [InKCre](https://github.com/InKCre).** Bring annotations from a reader into your personal knowledge base, or build a new view of the material already there.
+**Package and publish an extension that brings a new source into InKCre.**
 
-[Developer toolkit](toolkit/README.md) · [Python runtime](runtimes/core-py) · [Web runtime](runtimes/web) · [Contribute](CONTRIBUTING.md)
+[InKCre](https://github.com/InKCre) is a self-hosted library for searching saved articles, email, bookmarks and notes. If it can't collect from a service you use, you can write an extension for it. This repository has the `inkcre-ext` command line tool for preparing the release.
 
-## Start with a working example
+1. Learn how to [write a source extension](https://inkcre.dev/developer/ecosystem/source-extension).
+2. Look at a real one, such as [RSS](https://github.com/InKCre/impl-py/tree/main/extensions/rss).
+3. Package it with the [extension toolkit](toolkit/README.md).
 
-- **Collect a new kind of material.** See how [Python extensions](https://github.com/InKCre/impl-py/tree/main/extensions) bring records into the shared knowledge base.
-- **Make it useful in an app.** Explore [web extensions](https://github.com/InKCre/impl-ts/tree/main/extensions) that display saved records.
+**Looking for extensions to install?** Don't look here. InKCre's public registry has been shut down, and extensions now come from their authors' own repositories. The [extension guide](https://inkcre.dev/guide/extensions) explains how to install one.
 
-The public Extension Registry has been retired. Check the [publisher and distribution](https://github.com/InKCre/docs/blob/main/20-product-tdd/extension-release-and-installation.md#发布者与分发) and obtain packages from a trusted publisher.
+## What else is here
 
-## Develop and maintain
+The code of the old registry is kept for anyone who still depends on its formats: [release history and compatibility](docs/30-unit-tdd/registry-control-plane.md), [OpenAPI](contracts/openapi.json) and [local development](docs/40-deployment/local-development.md).
 
-Follow the [contribution guide](CONTRIBUTING.md) for locked dependencies, checks and pull requests. Use the [local development guide](docs/40-deployment/local-development.md) to test with the [Python service](https://github.com/InKCre/impl-py) and a browser.
-
-<details>
-<summary>Maintaining older Registry deployments</summary>
-
-[Compatibility](docs/30-unit-tdd/registry-control-plane.md) · [OpenAPI](contracts/openapi.json) · [Recovery](docs/40-deployment/production-registry.md) · [Legacy PR previews](docs/40-deployment/pull-request-previews.md)
-
-</details>
-
-[Documentation](docs/index.md) · [Coding agent instructions](AGENTS.md)
+[Documentation](docs/index.md) · [Contributing](CONTRIBUTING.md) · [AGPL-3.0](LICENSE)

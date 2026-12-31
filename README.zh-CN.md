@@ -1,19 +1,19 @@
-# ![InKCre Extension Developer Toolkit](.github/banner.svg)
+# InKCre 扩展工具
 
-[English](README.md) · **简体中文**　 [![GitHub Actions](https://github.com/InKCre/ext-reg/actions/workflows/ci.yml/badge.svg)](https://github.com/InKCre/ext-reg/actions/workflows/ci.yml)
+[English](README.md) · **简体中文**
 
-**为 [InKCre](https://github.com/InKCre) 开发扩展。** 你可以把阅读器里的批注接入个人知识库，也可以为已有资料开发新的查看方式。
+**打包并发布扩展，让 InKCre 能收录新的来源。**
 
-[开发工具](toolkit/README.md) · [Python 运行时](runtimes/core-py) · [Web 运行时](runtimes/web) · [参与开发](CONTRIBUTING.md)
+[InKCre](https://github.com/InKCre) 是一个自己部署的资料库，用来搜索存过的文章、邮件、书签和笔记。如果它还不支持你在用的服务，可以自己写一个扩展。这个仓库提供准备发布用的命令行工具 `inkcre-ext`。
 
-## 接入一个新来源
+1. 了解怎样[编写来源扩展](https://inkcre.dev/developer/ecosystem/source-extension)。
+2. 参考一个现成的扩展，比如 [RSS](https://github.com/InKCre/impl-py/tree/main/extensions/rss)。
+3. 用[扩展工具包](toolkit/README.md)打包。
 
-先看 [Python 采集扩展](https://github.com/InKCre/impl-py/tree/main/extensions)怎样取得资料，再看 [Web 扩展](https://github.com/InKCre/impl-ts/tree/main/extensions)怎样向用户展示。已有资料也可以直接成为新应用的输入。
+**想找扩展来安装？** 不在这里。InKCre 的公共扩展仓库已经关闭，扩展现在由作者在各自的仓库里发布。安装方法见[扩展指南](https://inkcre.dev/guide/extensions)。
 
-官方公开 Registry 已停用。安装扩展前，请核对[发布者与分发](https://github.com/InKCre/docs/blob/main/20-product-tdd/extension-release-and-installation.md#发布者与分发)，从可信发布者处取得制品。使用旧版工具前请核对目标和版本，历史接口见[发行及兼容说明](docs/30-unit-tdd/registry-control-plane.md)和 [OpenAPI](contracts/openapi.json)。
+## 其他内容
 
-## 开发与运维
+旧扩展仓库的代码仍然保留，供还依赖其格式的人查阅：[发布历史与兼容](docs/30-unit-tdd/registry-control-plane.md)、[OpenAPI](contracts/openapi.json)、[本地开发](docs/40-deployment/local-development.md)。
 
-- [贡献指南](CONTRIBUTING.md)提供冻结依赖安装、检查及 PR 流程。[本地开发](docs/40-deployment/local-development.md)提供 CPython 服务启动、PostgreSQL 迁移、隔离验收数据库以及 [Python 服务](https://github.com/InKCre/impl-py)与浏览器的跨仓联调。
-- 旧服务的交付和恢复资料见[生产 Registry](docs/40-deployment/production-registry.md)与[旧 PR 预览](docs/40-deployment/pull-request-previews.md)。
-- [文档索引](docs/index.md)涵盖源码、内部设计和共享协议。开发 Agent 从 [AGENTS.md](AGENTS.md)开始。
+[文档](docs/index.md) · [参与贡献](CONTRIBUTING.md) · [AGPL-3.0](LICENSE)
