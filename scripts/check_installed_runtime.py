@@ -11,11 +11,15 @@ from unittest import TestCase
 from unittest.mock import Mock, patch
 from urllib.request import urlopen
 
+from fastapi import FastAPI
+from fastapi.routing import iter_route_contexts
 from inkcre_extension_runtime_core_py import (
+    ExtensionBase,
     ExtensionEnvironmentApplicationRequiredError,
     ExtensionManager,
     ExtensionRegistryError,
     ExtensionStateConflictError,
+    PublicHTTPRoute,
 )
 from inkcre_extension_runtime_core_py.distribution import (
     AcquiredDistribution,
@@ -27,7 +31,64 @@ from inkcre_extension_runtime_core_py.release import (
 )
 
 
+def check_publication(peers):
+    legacy = SimpleNamespace(capability="legacy")
+    shared = SimpleNamespace(capability="shared")
+    declarations = Mock(return_value=(legacy, shared))
+
+    class Probe(ExtensionBase, ext_id="probe"):
+        api_dependencies = staticmethod(list)
+        peer_inbounds = staticmethod(declarations)
+
+        @classmethod
+        def public_http_routes(cls):
+            return (PublicHTTPRoute("GET", "/ping"),)
+
+        @staticmethod
+        def _register_apis(router):
+            @router.get("/ping")
+            def ping():
+                return "pong"
+
+        @staticmethod
+        def route_inbounds(routes):
+            for route in iter_route_contexts(routes):
+                yield SimpleNamespace(capability=route.path)
+
+    peers.register_inbound.side_effect = lambda inbound: inbound is not shared
+    app = FastAPI()
+    initial = list(app.routes)
+    model = Mock()
+    model.name = "check/probe"
+    Probe.bind(model)
+    Probe.on_start(app)
+    assert Probe.published_peer_capabilities() == ("legacy", "/probe/ping")
+    Probe.unpublish()
+    assert not Probe.published_peer_capabilities() and app.routes == initial
+    declarations.assert_called_once_with()
+    assert [call.args[0] for call in peers.unregister_inbound.call_args_list] == [
+        "legacy",
+        "/probe/ping",
+    ]
+    Probe.release_runtime()
+    # A stale legacy declaration must still roll back the entire publication.
+    peers.unregister_inbound.reset_mock()
+    with (
+        patch.object(Probe, "public_http_routes", return_value=(PublicHTTPRoute("POST", "/ping"),)),
+        TestCase().assertRaisesRegex(ValueError, "POST.*probe/ping"),
+    ):
+        Probe.on_start(app)
+    assert app.routes == initial and not Probe.runtime_active()
+    assert peers.unregister_inbound.call_count == 2
+    Probe.unbind()
+
+
 async def check_intent(manager, store, selection, installed):
+    from inkcre_extension_runtime_core_py.publication import (
+        ExtensionRuntimeClaim,
+        ExtensionRuntimeClaimConflictError,
+    )
+
     name = selection.name
     model = manager.get(name)
     model.start, model.close = Mock(), Mock()
@@ -46,6 +107,10 @@ async def check_intent(manager, store, selection, installed):
     with check.assertRaisesRegex(RuntimeError, "cannot start"):
         await manager.enable(name)
     assert selection.enabled and name not in manager.running
+    model.start.side_effect = asyncio.CancelledError
+    with check.assertRaises(asyncio.CancelledError):
+        await manager.enable(name)
+    assert selection.enabled and name not in manager.running
 
     model.start.side_effect = None
     await manager.startup(None)
@@ -62,7 +127,8 @@ async def check_intent(manager, store, selection, installed):
         await manager.disable(name)
     assert not selection.enabled and name in manager.running
     model.close.side_effect = None
-    await manager.disable(name)
+    disabled = await manager.disable(name)
+    assert disabled is selection
     assert name not in manager.running
 
     loop = asyncio.get_running_loop()
@@ -108,6 +174,17 @@ async def check_intent(manager, store, selection, installed):
     model.start.side_effect = None
 
     await manager.enable(name)
+    # Late cleanup from the first instance must leave its successor in control.
+    active.claim.release()
+    with check.assertRaises(ExtensionRuntimeClaimConflictError):
+        ExtensionRuntimeClaim.acquire(active.claim.extension_id)
+    model.close.side_effect = asyncio.CancelledError
+    with check.assertRaises(asyncio.CancelledError):
+        await manager.shutdown()
+    assert selection.enabled and name not in manager.running
+    model.close.side_effect = None
+    await manager.startup(None)
+    assert name in manager.running
     await manager.shutdown()
     assert selection.enabled and name not in manager.running
 
@@ -162,14 +239,16 @@ def main(origin: str) -> None:
         installed = consumer.apply(wheel, release, association, host)
         assert installed.entry_point.load().marker == "preview wheel"
     # The isolated wheel environment has no Core app. Use real Runtime claims and loader.
+    peers = Mock()
     with patch.dict(
         sys.modules,
         {
-            "app.business.peer": SimpleNamespace(PeerManager=object),
-            "app.business.source.main": SimpleNamespace(SourceManager=object),
+            "app.business.peer": SimpleNamespace(PeerManager=peers),
+            "app.business.source.main": SimpleNamespace(SourceManager=Mock()),
             "app.schemas.peer": SimpleNamespace(CapabilityID=str),
         },
     ):
+        check_publication(peers)
         asyncio.run(check_intent(manager, store, selection, installed))
     print("Python Runtime accepted the exact preview wheel and preserved lifecycle intent.")
 
